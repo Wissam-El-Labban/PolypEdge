@@ -1,0 +1,65 @@
+\documentclass[aspectratio=169]{beamer}
+\usepackage{booktabs,tikz}\usetikzlibrary{positioning}
+\setbeamertemplate{navigation symbols}{}\setbeamertemplate{footline}[frame number]
+\graphicspath{{../results/overlays/}}
+\begin{document}
+\begin{frame}{Edge segmentation of medical images}
+\textbf{Problem:} SAM segments an object from a click or box, but its image encoder is costly for edge devices.
+\medskip
+
+\textbf{Why on-device?}
+\begin{itemize}
+\item Privacy: patient images stay on the device
+\item Latency: feedback while the operator works
+\item Access: clinics with limited connectivity
+\end{itemize}
+\medskip
+\textbf{Question:} how small and fast can promptable medical segmentation get before mask quality becomes unacceptable?
+\end{frame}
+\begin{frame}{Method: replace the heavy encoder}
+\centering\begin{tikzpicture}[b/.style={draw,rounded corners,minimum height=9mm,align=center,font=\small},node distance=9mm]
+\node[b](i){Image\\512 input};\node[b,fill=green!25,right=of i](e){EfficientViT-L0\\image encoder};
+\node[b,fill=orange!25,right=of e](d){SAM-style\\mask decoder};\node[b,right=of d](m){Mask};
+\node[b,fill=violet!15,below=6mm of e](p){Prompt encoder};\node[b,left=of p](q){Point or box};
+\draw[->](i)--(e);\draw[->](e)--(d);\draw[->](d)--(m);\draw[->](q)--(p);\draw[->](p)-|(d);
+\end{tikzpicture}
+\begin{itemize}
+\item Pretrained EfficientViT-SAM-L0: 34.8M parameters, FP32, no training
+\item Encoder runs once per image; each new prompt only needs the decoder
+\item Kvasir-SEG polyps: 50 of 1,000 images, fixed random seed
+\item Simulated user: prompts come from ground truth (interior point, tight box)
+\end{itemize}
+\end{frame}
+\begin{frame}{Working prototype: first results (50 images)}
+\begin{columns}[T]
+\begin{column}{.47\textwidth}\footnotesize
+\begin{tabular}{lrr}\toprule & Point & Box\\\midrule
+Mean Dice & 0.596 & \textbf{0.939}\\ Median Dice & 0.721 & 0.965\\ Mean IoU & 0.508 & 0.898\\ Dice below 0.5 & 16 & 1\\\bottomrule\end{tabular}
+
+\bigskip
+\begin{tabular}{lrr}\toprule Median ms & Encoder & Decoder\\\midrule GTX 1660 Ti & 31.9 & 6.8\\ CPU, 4 threads* & 500.2 & 60.9\\\bottomrule\end{tabular}
+
+\smallskip{\scriptsize *Edge proxy, not an edge device. Encoder time includes preprocessing.}
+\medskip
+
+Some clicks select only a tiny region, sometimes glare. The worst box spans two separate polyps.
+\end{column}
+\begin{column}{.5\textwidth}\centering\scriptsize
+Median box case (Dice 0.97)\\\includegraphics[height=.25\textheight]{{box_median_dice0.97}.png}\\
+Worst point case (Dice below 0.01)\\\includegraphics[height=.25\textheight]{{point_worst_dice0.00}.png}\\
+Left: prediction. Right: ground truth.
+\end{column}
+\end{columns}
+\vfill{\tiny Data: Jha et al., Kvasir-SEG: A Segmented Polyp Dataset, MMM 2020.}
+\end{frame}
+\begin{frame}{What comes next}
+\begin{itemize}
+\item Full dataset, SAM ViT-B baseline, a larger EfficientViT-SAM
+\item ONNX and INT8: accuracy, latency and size trade-off
+\item Robustness: shifted clicks, imprecise boxes, multiple mask outputs
+\item Known limits: prompts simulate an ideal user; some masks contain stray pixels, ignored when building prompts
+\end{itemize}
+\medskip
+\textbf{Questions:} Is a CPU edge proxy acceptable? Do references count toward the 5 pages? Single or double column? Which presentation day?
+\end{frame}
+\end{document}

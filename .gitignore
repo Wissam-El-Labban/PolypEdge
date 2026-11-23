@@ -1,0 +1,13 @@
+*.pdf
+.venv/
+third_party/
+data/
+checkpoints/
+__pycache__/
+results/**/*.png
+slides/*.aux
+slides/*.log
+slides/*.nav
+slides/*.out
+slides/*.snm
+slides/*.toc

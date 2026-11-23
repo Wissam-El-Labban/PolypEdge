@@ -1,0 +1,32 @@
+{
+ "n_images": 50,
+ "rows": 100,
+ "point": {
+  "dice_mean": 0.596,
+  "dice_median": 0.721,
+  "dice_min": 0.0026,
+  "iou_mean": 0.508,
+  "dice_below_0_5": 16,
+  "empty": 0
+ },
+ "box": {
+  "dice_mean": 0.939,
+  "dice_median": 0.965,
+  "dice_min": 0.1621,
+  "iou_mean": 0.898,
+  "dice_below_0_5": 1,
+  "empty": 0
+ },
+ "latency_gpu": {
+  "encoder_median_ms": 31.9,
+  "encoder_p95_ms": 34.8,
+  "decoder_median_ms": 6.8,
+  "decoder_p95_ms": 8.8
+ },
+ "latency_cpu_4threads": {
+  "encoder_median_ms": 500.2,
+  "encoder_p95_ms": 517.4,
+  "decoder_median_ms": 60.9,
+  "decoder_p95_ms": 64.0
+ }
+}
