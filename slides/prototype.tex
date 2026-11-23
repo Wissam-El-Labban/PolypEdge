@@ -1,10 +1,13 @@
 \documentclass[aspectratio=169]{beamer}
-\usepackage{booktabs,tikz}\usetikzlibrary{positioning}
+\usepackage{booktabs,tikz,pgfplots}\usetikzlibrary{positioning}
+\pgfplotsset{compat=1.16}
 \setbeamertemplate{navigation symbols}{}\setbeamertemplate{footline}[frame number]
 \graphicspath{{../results/overlays/}}
+\newcommand{\maybeimg}[2]{\IfFileExists{#2}{\includegraphics[height=#1]{#2}}{\fbox{\scriptsize image not in repo}}}
 \begin{document}
-\begin{frame}{Edge segmentation of medical images}
-\textbf{Problem:} SAM segments an object from a click or box, but its image encoder is costly for edge devices.
+
+\begin{frame}{Which weights must stay precise? Compressing promptable polyp segmentation}
+\textbf{Problem:} a clinic wants polyp outlines (to measure or annotate) \emph{without} sending patient images to a server. SAM's image encoder is too heavy for edge devices.
 \medskip
 
 \textbf{Why on-device?}
@@ -14,52 +17,109 @@
 \item Access: clinics with limited connectivity
 \end{itemize}
 \medskip
-\textbf{Question:} how small and fast can promptable medical segmentation get before mask quality becomes unacceptable?
+\textbf{Question:} which weights must stay precise for promptable medical segmentation to survive compression?
+
+{\scriptsize Research prototype. Not a diagnostic tool: the user supplies the prompt.}
 \end{frame}
-\begin{frame}{Method: replace the heavy encoder}
+
+\begin{frame}{Method: EfficientViT-SAM, compress the encoder first}
 \centering\begin{tikzpicture}[b/.style={draw,rounded corners,minimum height=9mm,align=center,font=\small},node distance=9mm]
-\node[b](i){Image\\512 input};\node[b,fill=green!25,right=of i](e){EfficientViT-L0\\image encoder};
-\node[b,fill=orange!25,right=of e](d){SAM-style\\mask decoder};\node[b,right=of d](m){Mask};
+\node[b](i){Image\512 input};\node[b,fill=green!25,right=of i](e){EfficientViT-L0\image encoder};
+\node[b,fill=orange!25,right=of e](d){SAM-style\mask decoder};\node[b,right=of d](m){Mask};
 \node[b,fill=violet!15,below=6mm of e](p){Prompt encoder};\node[b,left=of p](q){Point or box};
 \draw[->](i)--(e);\draw[->](e)--(d);\draw[->](d)--(m);\draw[->](q)--(p);\draw[->](p)-|(d);
 \end{tikzpicture}
 \begin{itemize}
-\item Pretrained EfficientViT-SAM-L0: 34.8M parameters, FP32, no training
-\item Encoder runs once per image; each new prompt only needs the decoder
-\item Kvasir-SEG polyps: 50 of 1,000 images, fixed random seed
+\item EfficientViT-SAM-L0: 34.8M parameters, 139\,MB in FP32. Encoder = 30.7M of them
+\item Encoder runs once per image (500\,ms on 4 CPU threads); decoder once per prompt (61\,ms)
+\item Data: Kvasir-SEG polyps, 50 of 1,000 images (fixed seed); 16 separate calibration images
 \item Simulated user: prompts come from ground truth (interior point, tight box)
 \end{itemize}
 \end{frame}
-\begin{frame}{Working prototype: first results (50 images)}
+
+\begin{frame}{Working prototype: baseline-corrected results (50 images)}
 \begin{columns}[T]
-\begin{column}{.47\textwidth}\footnotesize
-\begin{tabular}{lrr}\toprule & Point & Box\\\midrule
-Mean Dice & 0.596 & \textbf{0.939}\\ Median Dice & 0.721 & 0.965\\ Mean IoU & 0.508 & 0.898\\ Dice below 0.5 & 16 & 1\\\bottomrule\end{tabular}
+\begin{column}{.55\textwidth}\footnotesize
+\begin{tabular}{lrr}\toprule & Point & Box\\midrule
+Mean Dice & 0.596 & \textbf{0.939}\ Median Dice & 0.721 & 0.965\ Mean IoU & 0.508 & 0.898\ Dice below 0.5 & 16 & 1\\bottomrule\end{tabular}
 
 \bigskip
-\begin{tabular}{lrr}\toprule Median ms & Encoder & Decoder\\\midrule GTX 1660 Ti & 31.9 & 6.8\\ CPU, 4 threads* & 500.2 & 60.9\\\bottomrule\end{tabular}
+\begin{tabular}{lr}\toprule No-model baseline & Box Dice\\midrule
+Fill the box & 0.798\ Fill an ellipse in the box & 0.869\\bottomrule\end{tabular}
 
-\smallskip{\scriptsize *Edge proxy, not an edge device. Encoder time includes preprocessing.}
+\bigskip
+\begin{tabular}{lrr}\toprule Median ms & Encoder & Decoder\\midrule GTX 1660 Ti & 31.9 & 6.8\ CPU, 4 threads* & 500.2 & 60.9\\bottomrule\end{tabular}
+
+{\scriptsize *Edge proxy, not an edge device.}
+\end{column}
+\begin{column}{.42\textwidth}\small
+\textbf{Box Dice alone is misleading:} a ruined encoder still scores about what filling the box scores. We always report the baselines \emph{and} point Dice.
 \medskip
 
-Some clicks select only a tiny region, sometimes glare. The worst box spans two separate polyps.
-\end{column}
-\begin{column}{.5\textwidth}\centering\scriptsize
-Median box case (Dice 0.97)\\\includegraphics[height=.25\textheight]{{box_median_dice0.97}.png}\\
-Worst point case (Dice below 0.01)\\\includegraphics[height=.25\textheight]{{point_worst_dice0.00}.png}\\
-Left: prediction. Right: ground truth.
+Point prompts fail on small regions and glare; the worst box spans two separate polyps.
+\medskip
+
+\centering\scriptsize
+\maybeimg{.22\textheight}{{box_median_dice0.97}.png}\
+Median box case (Dice 0.97)
 \end{column}
 \end{columns}
 \vfill{\tiny Data: Jha et al., Kvasir-SEG: A Segmented Polyp Dataset, MMM 2020.}
 \end{frame}
+
+\begin{frame}{Compression approach}
+\begin{itemize}
+\item \textbf{Quantization:} symmetric weight quantization, per output channel or per group of 64 input channels (W8, W4). Simulated in memory: shows accuracy and size, \emph{not} speed
+\item \textbf{Sensitivity:} per-layer feature cosine on calibration images. The worst W8 layers are all \texttt{point\_conv} projections in stages 3--4 (max/mean weight ratio 14--34)
+\item \textbf{AWQ-style scaling:} activation-aware input-channel scales $s=\mathrm{mean}|x|^{\alpha}$, grid search on $\alpha$, applied as $Q(Ws)/s$; scales counted in model size
+\item \textbf{Mixed-precision search:} greedy choice of 4, 8 or 32 bits per layer under a size budget (HAQ idea, not full NAS)
+\item \textbf{Pruning:} uniform pruning without fine-tuning failed (point Dice 0.47--0.53); unstructured zeros give no speedup here
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Results: size vs.\ point Dice}
+\begin{columns}[T]
+\begin{column}{.56\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\textwidth,height=.62\textheight,xlabel={Weights (MB)},ylabel={Point Dice},xmin=10,xmax=70,ymin=0,ymax=0.7,
+ legend style={font=\tiny,at={(0.98,0.04)},anchor=south east},tick label style={font=\scriptsize},label style={font=\scriptsize}]
+\addplot[gray,mark=x]coordinates{(18.3,0.321)(35.7,0.188)};\addlegendentry{Per-channel}
+\addplot[orange,mark=square*]coordinates{(20.3,0.544)(37.6,0.270)};\addlegendentry{Group}
+\addplot[blue,mark=triangle*]coordinates{(20.4,0.546)(37.7,0.478)};\addlegendentry{Group + AWQ}
+\addplot[teal,mark=*]coordinates{(25,0.107)(35,0.566)(45,0.588)(60,0.572)};\addlegendentry{Mixed 4/8/32}
+\addplot[black,dashed,domain=10:70]{0.596};\addlegendentry{FP32 (139 MB)}
+\end{axis}\end{tikzpicture}
+\end{column}
+\begin{column}{.42\textwidth}\scriptsize
+\begin{tabular}{lrrr}\toprule Config & MB & Box & Point\\midrule
+FP32 & 139 & 0.939 & 0.596\
+W8 channel & 36 & 0.900 & 0.188\
+W4 group & 20 & 0.763 & 0.544\
+W4 group+AWQ & 20 & 0.775 & 0.546\
+\textbf{Mixed 35\,MB} & \textbf{35} & \textbf{0.934} & \textbf{0.566}\\bottomrule\end{tabular}
+\medskip
+
+\normalsize
+\begin{itemize}
+\item Mixed precision: $\sim4\times$ smaller, near-FP32 quality
+\item AWQ helps at W8 (0.270 to 0.478), no gain at W4
+\item $n=50$: small differences are noise
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
 \begin{frame}{What comes next}
 \begin{itemize}
-\item Full dataset, SAM ViT-B baseline, a larger EfficientViT-SAM
-\item ONNX and INT8: accuracy, latency and size trade-off
-\item Robustness: shifted clicks, imprecise boxes, multiple mask outputs
-\item Known limits: prompts simulate an ideal user; some masks contain stray pixels, ignored when building prompts
+\item \textbf{Real deployment:} ONNX export and ONNX Runtime INT8 on CPU, measuring latency, size and peak memory. This is what makes it ``edge''
+\item \textbf{Stronger evaluation:} all 1,000 images with bootstrap confidence intervals; SAM ViT-B and EfficientViT-SAM L1/L2 baselines
+\item \textbf{Robustness:} shifted clicks and loose boxes
+\item \textbf{Extras:} pruning chart, optional AWQ check on OPT-125M, demo video
 \end{itemize}
 \medskip
+\textbf{Known limits:} prompts simulate an ideal user; simulated quantization shows accuracy and size, not speed; layer sensitivity uses a small calibration set.
+\medskip
+
 \textbf{Questions:} Is a CPU edge proxy acceptable? Do references count toward the 5 pages? Single or double column? Which presentation day?
 \end{frame}
 \end{document}
