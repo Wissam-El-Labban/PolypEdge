@@ -41,6 +41,39 @@ def load(name):
     return image, gt
 
 
+def score(p, names):
+    """One row per image and prompt type."""
+    rows = []
+    for name in names:
+        image, gt = load(name)
+        point, box = prompts_from_mask(gt)
+        assert gt[point[1], point[0]]
+        p.set_image(image)
+        assert torch.isfinite(p.features).all(), f"non-finite features: {name}"
+        for kind, kw in (("point", {"point": point}), ("box", {"box": box})):
+            mask, pred_iou = predict(p, **kw)
+            d, i = dice_iou(mask, gt)
+            rows.append(dict(name=name, prompt=kind, dice=round(float(d), 4), iou=round(float(i), 4),
+                             pred_iou=round(pred_iou, 4), gt_frac=round(float(gt.mean()), 4), empty=int(not mask.any())))
+    return rows
+
+
+def no_model_baselines(names):
+    """Dice from filling the given box, or the ellipse inside it, with no model at all."""
+    r = {"full_image": [], "box_fill": [], "ellipse_fill": []}
+    for name in names:
+        _, gt = load(name)
+        x0, y0, x1, y1 = prompts_from_mask(gt)[1]
+        fill = np.zeros(gt.shape, bool)
+        fill[y0:y1, x0:x1] = True
+        yy, xx = np.mgrid[:gt.shape[0], :gt.shape[1]]
+        ell = ((xx - (x0 + x1) / 2) / ((x1 - x0) / 2)) ** 2 + ((yy - (y0 + y1) / 2) / ((y1 - y0) / 2)) ** 2 <= 1
+        r["full_image"].append(dice_iou(np.ones(gt.shape, bool), gt)[0])
+        r["box_fill"].append(dice_iou(fill, gt)[0])
+        r["ellipse_fill"].append(dice_iou(ell, gt)[0])
+    return {k: round(float(np.mean(v)), 3) for k, v in r.items()}
+
+
 def latency(device, names, warmup, runs):
     p = load_predictor(device)
     enc, dec = [], []
@@ -65,18 +98,7 @@ def main():
 
     names = json.loads((ROOT / "data" / "sample.json").read_text())["names"]
     p = load_predictor("auto")
-    rows = []
-    for name in names:
-        image, gt = load(name)
-        point, box = prompts_from_mask(gt)
-        assert gt[point[1], point[0]]
-        p.set_image(image)
-        assert torch.isfinite(p.features).all(), f"non-finite features: {name}"
-        for kind, kw in (("point", {"point": point}), ("box", {"box": box})):
-            mask, pred_iou = predict(p, **kw)
-            d, i = dice_iou(mask, gt)
-            rows.append(dict(name=name, prompt=kind, dice=round(float(d), 4), iou=round(float(i), 4),
-                             pred_iou=round(pred_iou, 4), gt_frac=round(float(gt.mean()), 4), empty=int(not mask.any())))
+    rows = score(p, names)
     out = ROOT / "results"
     with open(out / "metrics.csv", "w", newline="") as f:
         w = csv.DictWriter(f, rows[0].keys())

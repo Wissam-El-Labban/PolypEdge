@@ -1,0 +1,231 @@
+"""Simulated weight quantization of EfficientViT-SAM-L0: accuracy and size only, NOT speed."""
+import csv
+import json
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from evaluate import no_model_baselines, load, score
+from model import ROOT, load_predictor
+
+GROUP = 64
+ALPHAS = np.linspace(0, 1, 11)
+
+
+def fake_quant(w, bits, group=None):
+    """Symmetric quantization per output channel, or per run of `group` weights inside it."""
+    f = w.flatten(1)
+    n = f.shape[1]
+    g = min(group or n, n)
+    f = F.pad(f, (0, -n % g)).reshape(f.shape[0], -1, g)
+    qmax = 2 ** (bits - 1) - 1
+    s = f.abs().amax(2, keepdim=True).clamp(min=1e-12) / qmax
+    return ((f / s).round() * s).reshape(w.shape[0], -1)[:, :n].reshape(w.shape)
+
+
+def n_scales(w, group=None):
+    n = w[0].numel()
+    return w.shape[0] * (1 if group is None else -(-n // group))
+
+
+def forward(layer, x, w):
+    if isinstance(layer, nn.Linear):
+        return F.linear(x, w)
+    return F.conv2d(x, w, None, layer.stride, layer.padding, layer.dilation, layer.groups)
+
+
+def scaled(w, s, bits, group):
+    v = s.view(1, -1, *[1] * (w.dim() - 2))
+    return fake_quant(w * v, bits, group) / v
+
+
+def awq_scale(layer, x, bits, group=GROUP):
+    """AWQ idea: scale salient input channels up before quantizing; keep the alpha with least output MSE.
+    Returns (weight, number of stored extra scales, alpha)."""
+    w = layer.weight.data
+    if getattr(layer, "groups", 1) > 1:
+        return fake_quant(w, bits, group), 0, 0.0
+    dims = tuple(range(x.dim() - 1)) if isinstance(layer, nn.Linear) else (0, 2, 3)
+    mag = x.abs().mean(dims).clamp(min=1e-5)
+    ref, best = forward(layer, x, w), None
+    for a in ALPHAS:
+        s = mag ** float(a)
+        s = s / s.mean()
+        q = scaled(w, s, bits, group)
+        if a == 0:
+            assert torch.allclose(q, fake_quant(w, bits, group), atol=1e-6)
+        mse = float(((forward(layer, x, q) - ref) ** 2).mean())
+        if best is None or mse < best[0]:
+            best = (mse, q, 0 if a == 0 else len(s), float(a))
+    return best[1:]
+
+
+class Compressor:
+    def __init__(self):
+        self.p = load_predictor("auto")
+        self.m = self.p.model
+        self.orig = {k: v.clone() for k, v in self.m.state_dict().items()}
+        self.layers = {n: x for n, x in self.m.named_modules() if isinstance(x, (nn.Conv2d, nn.Linear))}
+        self.enc = [n for n in self.layers if n.startswith("image_encoder")]
+        ev = json.loads((ROOT / "data" / "sample.json").read_text())["names"]
+        cal = json.loads((ROOT / "data" / "calib.json").read_text())["names"]
+        assert not set(ev) & set(cal)
+        self.names, self.calib = ev, [load(n)[0] for n in cal]
+        self.total = sum(x.numel() for x in self.m.parameters())
+        self.awq = {}
+
+    def restore(self):
+        self.m.load_state_dict(self.orig)
+
+    def capture(self, name, k=4):
+        xs = []
+        h = self.layers[name].register_forward_pre_hook(lambda _, a: xs.append(a[0].detach()))
+        for im in self.calib[:k]:
+            self.p.set_image(im)
+        h.remove()
+        # crops on large maps bound memory; calibration images may differ in size but inputs are 512 wide
+        return torch.cat([x if x.dim() != 4 else x[..., :128, :128] for x in xs])
+
+    def weight(self, name, bits, mode):
+        """(quantized weight, MB). mode: channel | group | awq. AWQ applies to the encoder only."""
+        w = self.orig[name + ".weight"]
+        group, extra = (None if mode == "channel" else GROUP), 0
+        if mode == "awq" and name in self.enc:
+            if (name, bits) not in self.awq:  # inputs come from the FP32 model
+                self.awq[name, bits] = awq_scale(self.layers[name], self.capture(name), bits)
+            q, extra, _ = self.awq[name, bits]
+        else:
+            q = fake_quant(w, bits, group)
+        return q, (w.numel() * bits + 32 * (n_scales(w, group) + extra)) / 8e6
+
+    def apply(self, plan):
+        """plan: {layer: (bits, mode)}; layers left out stay FP32. Returns total size in MB."""
+        self.restore()
+        new = {n: self.weight(n, *v) for n, v in plan.items()}
+        mb = 4 * self.total / 1e6
+        for n, (q, size) in new.items():
+            self.layers[n].weight.data.copy_(q)
+            mb += size - 4 * q.numel() / 1e6
+        return mb
+
+    def features(self, k=8):
+        out = []
+        for im in self.calib[:k]:
+            self.p.set_image(im)
+            out.append(self.p.features.flatten())
+        return out
+
+    def sensitivity(self, options):
+        self.restore()
+        ref, rows = self.features(), {}
+        for n in self.enc:
+            for opt in options:
+                q, mb = self.weight(n, *opt)
+                self.layers[n].weight.data.copy_(q)
+                cos = np.mean([float(F.cosine_similarity(a, b, 0)) for a, b in zip(ref, self.features())])
+                self.layers[n].weight.data.copy_(self.orig[n + ".weight"])
+                rows[n, opt] = (max(0.0, 1 - cos), mb)
+            rows[n, None] = (0.0, 4 * self.orig[n + ".weight"].numel() / 1e6)
+        return rows
+
+    def search(self, sens, options, budget):
+        """Greedy mixed precision: start at the lowest bits, promote the best error drop per MB."""
+        ladder = [*options, None]
+        plan = {n: 0 for n in self.enc}
+        dec = {n: (8, "group") for n in self.layers if n not in plan}
+
+        def build():
+            return {**{n: ladder[i] for n, i in plan.items() if ladder[i]}, **dec}
+        size = self.apply(build())
+        while True:
+            best = None
+            for n, i in plan.items():
+                for j in range(i + 1, len(ladder)):
+                    (e0, m0), (e1, m1) = sens[n, ladder[i]], sens[n, ladder[j]]
+                    if m1 > m0 and e0 > e1 and size + m1 - m0 <= budget:
+                        gain = (e0 - e1) / (m1 - m0)
+                        if best is None or gain > best[0]:
+                            best = (gain, n, j, m1 - m0)
+            if best is None:
+                return build()
+            plan[best[1]] = best[2]
+            size += best[3]
+
+
+def plot(rows, base):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    series = {"Plain per-channel": ("W8 channel", "W4 channel"), "Group": ("W8 group", "W4 group"),
+              "Group + AWQ scaling": ("W8 awq", "W4 awq"),
+              "Mixed 4/8/32 + AWQ": tuple(f"Mixed {b}MB" for b in (25, 35, 45, 60))}
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.6), sharex=True)
+    for ax, k, refs in zip(axes, ("box_dice", "point_dice"), (("box_fill", "ellipse_fill"), ("full_image",))):
+        for (label, cfg), color, mk in zip(series.items(), ("#767676", "#D55E00", "#0072B2", "#009E73"), "xs^o"):
+            r = sorted((x for x in rows if x["config"] in cfg), key=lambda x: x["weight_mb"])
+            ax.plot([x["weight_mb"] for x in r], [x[k] for x in r], color=color, marker=mk, label=label)
+        ax.axhline(rows[0][k], color="black", ls="--", lw=1, label="FP32, 139 MB")
+        for q in refs:
+            ax.axhline(base[q], color="black", ls=":", lw=1)
+            ax.text(62, base[q] + .004, q.replace("_", " ") + ", no model", ha="right", fontsize=7)
+        ax.set(xlabel="Weights (MB)", ylabel=k.replace("_", " ").title())
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].legend(fontsize=7, loc="lower right", bbox_to_anchor=(1, .08))
+    fig.tight_layout()
+    fig.savefig(ROOT / "results" / "compression.pdf")
+    fig.savefig(ROOT / "results" / "compression.png", dpi=130)
+
+
+def main():
+    c = Compressor()
+    print("no-model baselines", no_model_baselines(c.names), flush=True)
+    rows, base, rng = [], {}, np.random.default_rng(0)
+
+    def run(tag, plan):
+        mb = c.apply(plan)
+        s = score(c.p, c.names)
+        d = {k: np.array([x["dice"] for x in s if x["prompt"] == k]) for k in ("box", "point")}
+        base.update(d if not rows else {})
+        row = dict(config=tag, weight_mb=round(mb, 1), box_dice=round(float(d["box"].mean()), 3),
+                   point_dice=round(float(d["point"].mean()), 3))
+        for k in d:  # paired bootstrap of the change from FP32
+            diff = d[k] - base[k]
+            b = diff[rng.integers(0, len(diff), (5000, len(diff)))].mean(1)
+            row[f"{k}_diff_lo"], row[f"{k}_diff_hi"] = (round(float(v), 3) for v in np.percentile(b, [2.5, 97.5]))
+        rows.append(row)
+        print(row, flush=True)
+
+    run("FP32", {})
+    for bits in (8, 4):
+        for mode in ("channel", "group", "awq"):
+            run(f"W{bits} {mode}", {n: (bits, mode) for n in c.layers})
+    opts = [(4, "awq"), (8, "awq")]
+    sens = c.sensitivity(opts)
+    with open(ROOT / "results" / "sensitivity.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["layer", "bits", "one_minus_cos", "mb"])
+        w.writerows([n, o[0], round(e, 5), round(mb, 4)] for (n, o), (e, mb) in sens.items() if o)
+    for budget in (25, 35, 45, 60):
+        plan = c.search(sens, opts, budget)
+        print(budget, {b: sum(n in plan and plan[n][0] == b for n in c.enc) for b in (4, 8)}, flush=True)
+        run(f"Mixed {budget}MB", plan)
+    opts = [(4, "group"), (8, "group")]  # ablation: same search without AWQ scaling
+    sens = c.sensitivity(opts)
+    for budget in (35, 45, 60):
+        run(f"Mixed {budget}MB no AWQ", c.search(sens, opts, budget))
+    run("FP32 again", {})
+    assert rows[-1]["point_dice"] == rows[0]["point_dice"]
+    with open(ROOT / "results" / "compression.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows[:-1])
+    b = no_model_baselines(c.names)
+    plot(rows[:-1], b)
+    with open(ROOT / "results" / "baselines.json", "w") as f:
+        json.dump(b, f, indent=1)
+
+
+if __name__ == "__main__":
+    main()
