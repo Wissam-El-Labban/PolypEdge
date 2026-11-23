@@ -1,0 +1,73 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs,hyperref,enumitem}
+\setlist{nosep,leftmargin=1.2em}
+\title{Which Weights Must Stay Precise? Mixed-Precision Compression of EfficientViT-SAM for On-Device Polyp Segmentation}
+\author{Wissam El Labban \and [Partner name]\CSI 4110/5110: Foundations of Edge AI --- Project 3 (EfficientViT-SAM)}
+\date{Proposal and minimum working version, due Nov 24}
+\begin{document}
+\maketitle
+
+\section{Problem and why edge AI}
+A clinic wants polyp outlines (for example to measure or annotate) without sending patient images to a server. SAM-type models are heavy: EfficientViT-SAM-L0 has 34.8M parameters (139\,MB in FP32) and its image encoder takes about 500\,ms on 4 CPU threads. Edge AI offers privacy, offline use and bounded latency, and compression is what makes the model fit. The encoder runs once per image (30.7M of 34.8M parameters) and the 61\,ms decoder once per prompt, so we compress the encoder first.
+
+\textbf{Research question:} which weights must stay precise for promptable medical segmentation to survive compression? We do not claim diagnosis or clinical readiness; the user still supplies the prompt.
+
+\section{Minimum working version (done)}
+A pretrained EfficientViT-SAM-L0 segments Kvasir-SEG polyps from a point or a box (\texttt{src/segment.py}, \texttt{src/demo.py}). Prompts are simulated from ground truth (interior point, tight box) on 50 images with a fixed seed. \textbf{Box Dice alone is misleading}: a ruined encoder still scores about what filling the box scores, so we always report the no-model baselines and point Dice.
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lrrr}\toprule
+Configuration & Weights (MB) & Box Dice & Point Dice\\midrule
+Fill the box, no model & -- & 0.798 & --\
+Fill an ellipse in the box, no model & -- & 0.869 & --\
+FP32 & 139.2 & 0.939 & 0.596\
+W8 per-channel & 35.7 & 0.900 & 0.188\
+W4 group & 20.3 & 0.763 & 0.544\
+W4 group + AWQ scaling & 20.4 & 0.775 & 0.546\
+Mixed 4/8/32 bit, 35\,MB budget & 35.0 & 0.934 & 0.566\\bottomrule
+\end{tabular}
+\caption{50 images, simulated weight-only quantization; sensitivity and AWQ scales use 16 separate calibration images. With $n=50$, differences of a few hundredths are noise.}
+\end{table}
+
+\textbf{Findings so far.} (1) Damage is localised: the worst W8 layers are \texttt{point\_conv} projections in stages 3--4 with large max/mean weight ratios (14--34), which resembles the salient-channel problem AWQ addresses. (2) Sensitivity-guided mixed precision keeps box Dice at 0.934 and point Dice at 0.566 at about 35\,MB, roughly $4\times$ smaller. (3) AWQ-style scaling clearly helps at W8 (point Dice 0.270 to 0.478 with groups) but gives no measurable gain at W4 (0.544 vs 0.546). (4) Uniform pruning without fine-tuning failed (box Dice 0.79, point Dice 0.47--0.53), and unstructured zeros give no speedup on our hardware. (5) Choosing the best of 3 masks by predicted IoU made point Dice worse (0.487), so we dropped that idea.
+
+\section{Technical approach}
+\begin{itemize}
+\item \textbf{Quantization (lectures 6--8):} symmetric per-channel and per-group weight quantization at W8/W4, with a per-layer sensitivity measure (feature cosine on calibration images).
+\item \textbf{AWQ (project 4):} activation-aware input-channel scaling, $s=\mathrm{mean}|x|^{\alpha}$, with $\alpha$ chosen by a grid search that minimises output MSE; applied as $Q(Ws)/s$, with stored scales counted in the model size. Ported from LLMs to the projection convolutions.
+\item \textbf{Mixed-precision search (HAQ idea, lecture 8):} greedy choice of 4, 8 or 32 bits per layer under a size budget. This is a bit-width search, not full NAS, since training a supernet is not feasible. After Nov 24 we add L0/L1/L2 as a model-choice axis.
+\item \textbf{Pruning (lectures 3--5):} one sensitivity chart only.
+\item \textbf{Future work:} distillation (lecture 9).
+\end{itemize}
+
+\section{Novelty}
+Existing work applies EfficientViT-SAM or SAM compression to natural images or reports a single bit-width. We study layer-wise precision requirements of a promptable model on medical images, test whether AWQ scaling transfers from LLMs to convolutional projections, and show where box-only evaluation hides failure.
+
+\section{Evaluation plan}
+\begin{itemize}
+\item \textbf{Metrics:} Dice and IoU for point and box prompts, always next to the box-fill and ellipse baselines; weight size including scales; encoder and decoder latency, size and peak memory.
+\item \textbf{Final evaluation:} all 1,000 Kvasir-SEG images with bootstrap confidence intervals; baselines SAM ViT-B and EfficientViT-SAM L1/L2.
+\item \textbf{Robustness:} shifted clicks and loose boxes.
+\item \textbf{Real deployment (what earns the word ``edge''):} ONNX export and ONNX Runtime INT8 on CPU with measured latency, size and peak memory. Our current quantization is simulated and shows accuracy and size, not speed.
+\end{itemize}
+
+\section{Schedule}
+\begin{tabular}{@{}ll@{}}
+Nov 24 & Minimum working version, compression experiments, this plan, slides\
+Nov 25--30 & ONNX/INT8 deployment; full 1,000-image evaluation with confidence intervals; L1/L2 and ViT-B baselines; robustness; pruning chart; optional OPT-125M AWQ check\
+Dec 1/3 & 20-minute talk, demo video\
+Dec 6 & Slides and ACM report ($\ge 5$ pages)
+\end{tabular}
+
+\section{Risks}
+\begin{itemize}
+\item \textbf{AWQ does not beat plain group quantization at W4.} We report that result honestly; the sensitivity finding plus mixed precision is already a valid contribution.
+\item \textbf{Small sample ($n=50$).} Mitigated by the full-dataset run with confidence intervals.
+\item \textbf{ONNX export or INT8 accuracy problems.} Fallback is the simulated results, clearly labelled, plus the measured CPU proxy.
+\item \textbf{Hardware limits.} Training and long runs were stopped on a constrained machine; remaining runs move to a stronger machine.
+\item \textbf{Misuse of claims.} The system is a research prototype, not a diagnostic tool; no report-writing LLM is included because it would add an unevaluated medical claim.
+\end{itemize}
+
+\noindent\textbf{Data:} Kvasir-SEG, research and educational use only. Jha et al., MMM 2020, \url{https://doi.org/10.1007/978-3-030-37734-2_37}.
+\end{document}

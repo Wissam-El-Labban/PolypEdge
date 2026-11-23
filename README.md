@@ -21,4 +21,24 @@ Add `--device cpu` for CPU.
 Prompts are derived from ground-truth masks to simulate a user (interior point; tight box). Components under
 20 px are ignored when building prompts because some masks contain stray pixels. Scoring uses the full mask.
 
+## Compression experiments (simulated weight quantization)
+    .venv/bin/python src/get_data.py calib 16      # 16 calibration images, disjoint from the 50 evaluation images
+    .venv/bin/python src/compress.py
+
+`compress.py` quantizes the encoder weights in memory and scores each configuration with the same point and box prompts:
+FP32, W8 and W4 (per-channel, per-group of 64, and group + AWQ-style activation-aware scaling), then a greedy
+mixed-precision search (4/8/32 bits per layer) under 25, 35, 45 and 60 MB budgets, plus a no-AWQ ablation.
+Layer sensitivity and AWQ scales are fit on the calibration images only (asserted disjoint from the evaluation set).
+It re-runs FP32 at the end and asserts it reproduces the first result.
+
+Outputs: `results/compression.csv` (Dice and size per config, with paired-bootstrap 95% CIs of the change from FP32),
+`results/sensitivity.csv` (per-layer error at 4 and 8 bits), `results/baselines.json` (no-model box and ellipse fill),
+`results/compression.png` / `.pdf` (size vs. Dice).
+
+Notes: this simulates quantization, so it shows accuracy and size, not speed. Always read box Dice next to the
+no-model baselines and point Dice. With n=50, differences of a few hundredths are noise.
+
+## Slides
+    cd slides && pdflatex prototype.tex
+
 Dataset: Kvasir-SEG, research/educational use only. Jha et al., MMM 2020, https://doi.org/10.1007/978-3-030-37734-2_37
