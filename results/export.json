@@ -1,0 +1,38 @@
+{
+ "fp32": {
+  "bytes": 139316329,
+  "mb": 139.32,
+  "simulated_mb": 139.17,
+  "load_s": 0.15,
+  "max_weight_diff": 0.0,
+  "box_dice_50": 0.939,
+  "point_dice_50": 0.597
+ },
+ "mixed35": {
+  "bytes": 35132975,
+  "mb": 35.13,
+  "simulated_mb": 34.98,
+  "load_s": 0.09,
+  "max_weight_diff": 0.0,
+  "box_dice_50": 0.933,
+  "point_dice_50": 0.577
+ },
+ "mixed35_huffman": {
+  "bytes": 33010133,
+  "mb": 33.01,
+  "simulated_mb": 34.98,
+  "load_s": 1.63,
+  "max_weight_diff": 0.0,
+  "box_dice_50": 0.933,
+  "point_dice_50": 0.577
+ },
+ "mixed25": {
+  "bytes": 25144911,
+  "mb": 25.14,
+  "simulated_mb": 25.0,
+  "load_s": 0.07,
+  "max_weight_diff": 0.0,
+  "box_dice_50": 0.783,
+  "point_dice_50": 0.364
+ }
+}
