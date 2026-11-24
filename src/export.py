@@ -217,7 +217,8 @@ def main():
             for k in ("box", "point"):
                 report[tag][f"{k}_dice_50"] = round(float(np.mean([x["dice"] for x in s if x["prompt"] == k])), 3)
             print(tag, report[tag], flush=True)
-    (ROOT / "results" / "export.json").write_text(json.dumps(report, indent=1))
+        # only a scored run updates the tracked report
+        (ROOT / "results" / "export.json").write_text(json.dumps(report, indent=1))
 
 
 if __name__ == "__main__":
