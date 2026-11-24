@@ -1,6 +1,9 @@
 """Simulated weight quantization of EfficientViT-SAM-L0: accuracy and size only, NOT speed."""
 import csv
+import hashlib
 import json
+import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -12,6 +15,7 @@ from model import ROOT, load_predictor
 
 GROUP = 64
 ALPHAS = np.linspace(0, 1, 11)
+CLIPS = np.linspace(1, 0.5, 11)  # 1.0 first: ties keep the unclipped range
 
 
 def fake_quant(w, bits, group=None):
@@ -23,6 +27,59 @@ def fake_quant(w, bits, group=None):
     qmax = 2 ** (bits - 1) - 1
     s = f.abs().amax(2, keepdim=True).clamp(min=1e-12) / qmax
     return ((f / s).round() * s).reshape(w.shape[0], -1)[:, :n].reshape(w.shape)
+
+
+def clip_quant(w, bits, group=GROUP, ratios=CLIPS):
+    """Like fake_quant, but each group keeps the clipping ratio with the least weight MSE. Returns (weight, codes)."""
+    f = w.flatten(1)
+    n = f.shape[1]
+    g = min(group or n, n)
+    f = F.pad(f, (0, -n % g)).reshape(f.shape[0], -1, g)
+    qmax = 2 ** (bits - 1) - 1
+    top = f.abs().amax(2, keepdim=True).clamp(min=1e-12)
+    best = None
+    for ratio in ratios:
+        s = top * float(ratio) / qmax
+        c = (f / s).round().clamp(-qmax, qmax)
+        err = ((c * s - f) ** 2).sum(2, keepdim=True)
+        if best is None:
+            best = [err, c, s]
+        else:
+            win = err < best[0]
+            best = [torch.where(win, a, b) for a, b in zip((err, c, s), best)]
+    _, c, s = best
+    cut = lambda t: t.reshape(w.shape[0], -1)[:, :n]
+    return cut(c * s).reshape(w.shape), cut(c).int()
+
+
+def kmeans_quant(w, bits, iters=25):
+    """1-D Lloyd clustering (Deep Compression): a codebook per output channel at 4 bits when a channel has at least
+    256 weights, else one per tensor. Starts from evenly spaced and from quantile centroids; keeps the lower MSE.
+    Returns (weight, codes, number of stored centroids)."""
+    f = w.flatten(1)
+    if bits > 4 or f.shape[1] < 256:
+        f = f.reshape(1, -1)
+    k, n = 2 ** bits, f.shape[1]
+    so = f.sort(1).values
+    pos = torch.linspace(0, 1, k, device=w.device)
+    starts = (so[:, :1] + (so[:, -1:] - so[:, :1]) * pos, so[:, (pos * (n - 1)).round().long()])
+    best = None
+    for c in starts:
+        c = c.contiguous()
+        for _ in range(iters):
+            i = torch.searchsorted(((c[:, 1:] + c[:, :-1]) / 2).contiguous(), f.contiguous())
+            count = torch.zeros_like(c).scatter_add_(1, i, torch.ones_like(f))
+            total = torch.zeros_like(c).scatter_add_(1, i, f)
+            c = torch.where(count > 0, total / count.clamp(min=1), c).sort(1).values
+        i = torch.searchsorted(((c[:, 1:] + c[:, :-1]) / 2).contiguous(), f.contiguous())
+        q = c.gather(1, i)
+        err = ((q - f) ** 2).sum(1, keepdim=True)
+        if best is None:
+            best = [err, q, i]
+        else:
+            win = err < best[0]
+            best = [torch.where(win, a, b) for a, b in zip((err, q, i), best)]
+    return best[1].reshape(w.shape), best[2].reshape(w.shape[0], -1).int(), c.numel()
 
 
 def n_scales(w, group=None):
@@ -75,6 +132,7 @@ class Compressor:
         self.names, self.calib = ev, [load(n)[0] for n in cal]
         self.total = sum(x.numel() for x in self.m.parameters())
         self.awq = {}
+        self.cache, self.pick = {}, {}  # quantized weights; mode chosen per (layer, bits) for "best"
 
     def restore(self):
         self.m.load_state_dict(self.orig)
@@ -89,13 +147,21 @@ class Compressor:
         return torch.cat([x if x.dim() != 4 else x[..., :128, :128] for x in xs])
 
     def weight(self, name, bits, mode):
-        """(quantized weight, MB). mode: channel | group | awq. AWQ applies to the encoder only."""
+        """(quantized weight, MB). mode: channel | group | awq | clip | kmeans | best. AWQ: encoder only."""
+        if mode == "best":
+            mode = self.pick.get((name, bits), "group")
         w = self.orig[name + ".weight"]
         group, extra = (None if mode == "channel" else GROUP), 0
         if mode == "awq" and name in self.enc:
             if (name, bits) not in self.awq:  # inputs come from the FP32 model
                 self.awq[name, bits] = awq_scale(self.layers[name], self.capture(name), bits)
             q, extra, _ = self.awq[name, bits]
+        elif mode in ("clip", "kmeans", "adaround"):  # adaround entries are put in the cache by rounding_ada.py
+            if (name, bits, mode) not in self.cache:
+                self.cache[name, bits, mode] = clip_quant(w, bits) if mode == "clip" else kmeans_quant(w, bits)
+            q, *rest = self.cache[name, bits, mode]
+            if mode == "kmeans":
+                return q, (w.numel() * bits + 32 * rest[1]) / 8e6
         else:
             q = fake_quant(w, bits, group)
         return q, (w.numel() * bits + 32 * (n_scales(w, group) + extra)) / 8e6
@@ -110,9 +176,9 @@ class Compressor:
             mb += size - 4 * q.numel() / 1e6
         return mb
 
-    def features(self, k=8):
+    def features(self, start=0, stop=8):
         out = []
-        for im in self.calib[:k]:
+        for im in self.calib[start:stop]:
             self.p.set_image(im)
             out.append(self.p.features.flatten())
         return out
@@ -160,10 +226,11 @@ def plot(rows, base):
     import matplotlib.pyplot as plt
     series = {"Plain per-channel": ("W8 channel", "W4 channel"), "Group": ("W8 group", "W4 group"),
               "Group + AWQ scaling": ("W8 awq", "W4 awq"),
-              "Mixed 4/8/32 + AWQ": tuple(f"Mixed {b}MB" for b in (25, 35, 45, 60))}
+              "Mixed 4/8/32 + AWQ": tuple(f"Mixed {b}MB" for b in (25, 35, 45, 60)),
+              "Mixed 4/8/32, no AWQ": tuple(f"Mixed {b}MB no AWQ" for b in (25, 35, 45, 60))}
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.6), sharex=True)
     for ax, k, refs in zip(axes, ("box_dice", "point_dice"), (("box_fill", "ellipse_fill"), ("full_image",))):
-        for (label, cfg), color, mk in zip(series.items(), ("#767676", "#D55E00", "#0072B2", "#009E73"), "xs^o"):
+        for (label, cfg), color, mk in zip(series.items(), ("#767676", "#D55E00", "#0072B2", "#009E73", "#CC79A7"), "xs^oD"):
             r = sorted((x for x in rows if x["config"] in cfg), key=lambda x: x["weight_mb"])
             ax.plot([x["weight_mb"] for x in r], [x[k] for x in r], color=color, marker=mk, label=label)
         ax.axhline(rows[0][k], color="black", ls="--", lw=1, label="FP32, 139 MB")
@@ -181,9 +248,22 @@ def plot(rows, base):
 def main():
     c = Compressor()
     print("no-model baselines", no_model_baselines(c.names), flush=True)
-    rows, base, rng = [], {}, np.random.default_rng(0)
+    rows, base = [], {}
+    # Finished rows survive an interruption; a change to the code or image lists starts a new file.
+    h = hashlib.sha256()
+    for f in (*sorted(Path(__file__).parent.glob("*.py")), ROOT / "data" / "sample.json", ROOT / "data" / "calib.json"):
+        h.update(f.read_bytes())
+    ckpt = ROOT / "results" / f"compression_partial_{h.hexdigest()[:10]}.jsonl"
+    done = {}
+    if ckpt.exists():
+        done = {x["config"]: x for x in map(json.loads, ckpt.read_text().splitlines())}
 
     def run(tag, plan):
+        if tag in done and tag != "FP32 again" and rows:  # FP32 is always rerun: the diffs need its scores
+            rows.append(done[tag])
+            print("resumed", done[tag], flush=True)
+            return
+        start, rng = time.time(), np.random.default_rng(0)
         mb = c.apply(plan)
         s = score(c.p, c.names)
         d = {k: np.array([x["dice"] for x in s if x["prompt"] == k]) for k in ("box", "point")}
@@ -195,7 +275,10 @@ def main():
             b = diff[rng.integers(0, len(diff), (5000, len(diff)))].mean(1)
             row[f"{k}_diff_lo"], row[f"{k}_diff_hi"] = (round(float(v), 3) for v in np.percentile(b, [2.5, 97.5]))
         rows.append(row)
-        print(row, flush=True)
+        if tag not in done:
+            with open(ckpt, "a") as f:
+                f.write(json.dumps(row) + "\n")
+        print(row, f"{time.time() - start:.0f}s", flush=True)
 
     run("FP32", {})
     for bits in (8, 4):
@@ -213,7 +296,7 @@ def main():
         run(f"Mixed {budget}MB", plan)
     opts = [(4, "group"), (8, "group")]  # ablation: same search without AWQ scaling
     sens = c.sensitivity(opts)
-    for budget in (35, 45, 60):
+    for budget in (25, 35, 45, 60):
         run(f"Mixed {budget}MB no AWQ", c.search(sens, opts, budget))
     run("FP32 again", {})
     assert rows[-1]["point_dice"] == rows[0]["point_dice"]

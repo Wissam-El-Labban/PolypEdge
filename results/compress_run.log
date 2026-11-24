@@ -1,0 +1,21 @@
+no-model baselines {'full_image': 0.274, 'box_fill': 0.798, 'ellipse_fill': 0.869}
+{'config': 'FP32', 'weight_mb': 139.2, 'box_dice': 0.939, 'point_dice': 0.597, 'box_diff_lo': 0.0, 'box_diff_hi': 0.0, 'point_diff_lo': 0.0, 'point_diff_hi': 0.0} 2s
+{'config': 'W8 channel', 'weight_mb': 35.7, 'box_dice': 0.9, 'point_dice': 0.181, 'box_diff_lo': -0.067, 'box_diff_hi': -0.018, 'point_diff_lo': -0.511, 'point_diff_hi': -0.322} 2s
+{'config': 'W8 group', 'weight_mb': 37.6, 'box_dice': 0.916, 'point_dice': 0.304, 'box_diff_lo': -0.042, 'box_diff_hi': -0.008, 'point_diff_lo': -0.387, 'point_diff_hi': -0.205} 2s
+{'config': 'W8 awq', 'weight_mb': 37.7, 'box_dice': 0.917, 'point_dice': 0.417, 'box_diff_lo': -0.057, 'box_diff_hi': -0.001, 'point_diff_lo': -0.25, 'point_diff_hi': -0.115} 6s
+{'config': 'W4 channel', 'weight_mb': 18.3, 'box_dice': 0.792, 'point_dice': 0.321, 'box_diff_lo': -0.174, 'box_diff_hi': -0.124, 'point_diff_lo': -0.393, 'point_diff_hi': -0.155} 2s
+{'config': 'W4 group', 'weight_mb': 20.3, 'box_dice': 0.763, 'point_dice': 0.542, 'box_diff_lo': -0.203, 'box_diff_hi': -0.153, 'point_diff_lo': -0.151, 'point_diff_hi': 0.044} 2s
+{'config': 'W4 awq', 'weight_mb': 20.4, 'box_dice': 0.773, 'point_dice': 0.543, 'box_diff_lo': -0.194, 'box_diff_hi': -0.144, 'point_diff_lo': -0.15, 'point_diff_hi': 0.043} 6s
+25 {4: 47, 8: 21}
+{'config': 'Mixed 25MB', 'weight_mb': 25.0, 'box_dice': 0.784, 'point_dice': 0.341, 'box_diff_lo': -0.184, 'box_diff_hi': -0.132, 'point_diff_lo': -0.378, 'point_diff_hi': -0.132} 2s
+35 {4: 19, 8: 38}
+{'config': 'Mixed 35MB', 'weight_mb': 35.0, 'box_dice': 0.936, 'point_dice': 0.555, 'box_diff_lo': -0.011, 'box_diff_hi': 0.002, 'point_diff_lo': -0.084, 'point_diff_hi': -0.0} 2s
+45 {4: 16, 8: 41}
+{'config': 'Mixed 45MB', 'weight_mb': 45.0, 'box_dice': 0.933, 'point_dice': 0.596, 'box_diff_lo': -0.017, 'box_diff_hi': 0.001, 'point_diff_lo': -0.031, 'point_diff_hi': 0.029} 2s
+60 {4: 2, 8: 45}
+{'config': 'Mixed 60MB', 'weight_mb': 60.0, 'box_dice': 0.937, 'point_dice': 0.567, 'box_diff_lo': -0.007, 'box_diff_hi': 0.001, 'point_diff_lo': -0.056, 'point_diff_hi': -0.007} 2s
+{'config': 'Mixed 25MB no AWQ', 'weight_mb': 25.0, 'box_dice': 0.783, 'point_dice': 0.364, 'box_diff_lo': -0.184, 'box_diff_hi': -0.132, 'point_diff_lo': -0.354, 'point_diff_hi': -0.111} 2s
+{'config': 'Mixed 35MB no AWQ', 'weight_mb': 35.0, 'box_dice': 0.933, 'point_dice': 0.577, 'box_diff_lo': -0.016, 'box_diff_hi': -0.0, 'point_diff_lo': -0.086, 'point_diff_hi': 0.048} 2s
+{'config': 'Mixed 45MB no AWQ', 'weight_mb': 45.0, 'box_dice': 0.937, 'point_dice': 0.569, 'box_diff_lo': -0.007, 'box_diff_hi': 0.001, 'point_diff_lo': -0.057, 'point_diff_hi': -0.004} 2s
+{'config': 'Mixed 60MB no AWQ', 'weight_mb': 60.0, 'box_dice': 0.941, 'point_dice': 0.618, 'box_diff_lo': -0.0, 'box_diff_hi': 0.005, 'point_diff_lo': 0.005, 'point_diff_hi': 0.042} 2s
+{'config': 'FP32 again', 'weight_mb': 139.2, 'box_dice': 0.939, 'point_dice': 0.597, 'box_diff_lo': 0.0, 'box_diff_hi': 0.0, 'point_diff_lo': 0.0, 'point_diff_hi': 0.0} 2s
