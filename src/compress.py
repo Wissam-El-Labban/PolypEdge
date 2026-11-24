@@ -15,6 +15,7 @@ from model import ROOT, load_predictor
 
 GROUP = 64
 ALPHAS = np.linspace(0, 1, 11)
+CLIPS = np.linspace(1, 0.5, 11)  # 1.0 first: ties keep the unclipped range
 
 
 def fake_quant(w, bits, group=None):
@@ -26,6 +27,59 @@ def fake_quant(w, bits, group=None):
     qmax = 2 ** (bits - 1) - 1
     s = f.abs().amax(2, keepdim=True).clamp(min=1e-12) / qmax
     return ((f / s).round() * s).reshape(w.shape[0], -1)[:, :n].reshape(w.shape)
+
+
+def clip_quant(w, bits, group=GROUP, ratios=CLIPS):
+    """Like fake_quant, but each group keeps the clipping ratio with the least weight MSE. Returns (weight, codes)."""
+    f = w.flatten(1)
+    n = f.shape[1]
+    g = min(group or n, n)
+    f = F.pad(f, (0, -n % g)).reshape(f.shape[0], -1, g)
+    qmax = 2 ** (bits - 1) - 1
+    top = f.abs().amax(2, keepdim=True).clamp(min=1e-12)
+    best = None
+    for ratio in ratios:
+        s = top * float(ratio) / qmax
+        c = (f / s).round().clamp(-qmax, qmax)
+        err = ((c * s - f) ** 2).sum(2, keepdim=True)
+        if best is None:
+            best = [err, c, s]
+        else:
+            win = err < best[0]
+            best = [torch.where(win, a, b) for a, b in zip((err, c, s), best)]
+    _, c, s = best
+    cut = lambda t: t.reshape(w.shape[0], -1)[:, :n]
+    return cut(c * s).reshape(w.shape), cut(c).int()
+
+
+def kmeans_quant(w, bits, iters=25):
+    """1-D Lloyd clustering (Deep Compression): a codebook per output channel at 4 bits when a channel has at least
+    256 weights, else one per tensor. Starts from evenly spaced and from quantile centroids; keeps the lower MSE.
+    Returns (weight, codes, number of stored centroids)."""
+    f = w.flatten(1)
+    if bits > 4 or f.shape[1] < 256:
+        f = f.reshape(1, -1)
+    k, n = 2 ** bits, f.shape[1]
+    so = f.sort(1).values
+    pos = torch.linspace(0, 1, k, device=w.device)
+    starts = (so[:, :1] + (so[:, -1:] - so[:, :1]) * pos, so[:, (pos * (n - 1)).round().long()])
+    best = None
+    for c in starts:
+        c = c.contiguous()
+        for _ in range(iters):
+            i = torch.searchsorted(((c[:, 1:] + c[:, :-1]) / 2).contiguous(), f.contiguous())
+            count = torch.zeros_like(c).scatter_add_(1, i, torch.ones_like(f))
+            total = torch.zeros_like(c).scatter_add_(1, i, f)
+            c = torch.where(count > 0, total / count.clamp(min=1), c).sort(1).values
+        i = torch.searchsorted(((c[:, 1:] + c[:, :-1]) / 2).contiguous(), f.contiguous())
+        q = c.gather(1, i)
+        err = ((q - f) ** 2).sum(1, keepdim=True)
+        if best is None:
+            best = [err, q, i]
+        else:
+            win = err < best[0]
+            best = [torch.where(win, a, b) for a, b in zip((err, q, i), best)]
+    return best[1].reshape(w.shape), best[2].reshape(w.shape[0], -1).int(), c.numel()
 
 
 def n_scales(w, group=None):
@@ -78,6 +132,7 @@ class Compressor:
         self.names, self.calib = ev, [load(n)[0] for n in cal]
         self.total = sum(x.numel() for x in self.m.parameters())
         self.awq = {}
+        self.cache, self.pick = {}, {}  # quantized weights; mode chosen per (layer, bits) for "best"
 
     def restore(self):
         self.m.load_state_dict(self.orig)
@@ -92,13 +147,21 @@ class Compressor:
         return torch.cat([x if x.dim() != 4 else x[..., :128, :128] for x in xs])
 
     def weight(self, name, bits, mode):
-        """(quantized weight, MB). mode: channel | group | awq. AWQ applies to the encoder only."""
+        """(quantized weight, MB). mode: channel | group | awq | clip | kmeans | best. AWQ: encoder only."""
+        if mode == "best":
+            mode = self.pick.get((name, bits), "group")
         w = self.orig[name + ".weight"]
         group, extra = (None if mode == "channel" else GROUP), 0
         if mode == "awq" and name in self.enc:
             if (name, bits) not in self.awq:  # inputs come from the FP32 model
                 self.awq[name, bits] = awq_scale(self.layers[name], self.capture(name), bits)
             q, extra, _ = self.awq[name, bits]
+        elif mode in ("clip", "kmeans"):
+            if (name, bits, mode) not in self.cache:
+                self.cache[name, bits, mode] = clip_quant(w, bits) if mode == "clip" else kmeans_quant(w, bits)
+            q, *rest = self.cache[name, bits, mode]
+            if mode == "kmeans":
+                return q, (w.numel() * bits + 32 * rest[1]) / 8e6
         else:
             q = fake_quant(w, bits, group)
         return q, (w.numel() * bits + 32 * (n_scales(w, group) + extra)) / 8e6
@@ -113,9 +176,9 @@ class Compressor:
             mb += size - 4 * q.numel() / 1e6
         return mb
 
-    def features(self, k=8):
+    def features(self, start=0, stop=8):
         out = []
-        for im in self.calib[:k]:
+        for im in self.calib[start:stop]:
             self.p.set_image(im)
             out.append(self.p.features.flatten())
         return out
