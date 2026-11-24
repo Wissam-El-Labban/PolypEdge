@@ -156,7 +156,7 @@ class Compressor:
             if (name, bits) not in self.awq:  # inputs come from the FP32 model
                 self.awq[name, bits] = awq_scale(self.layers[name], self.capture(name), bits)
             q, extra, _ = self.awq[name, bits]
-        elif mode in ("clip", "kmeans"):
+        elif mode in ("clip", "kmeans", "adaround"):  # adaround entries are put in the cache by rounding_ada.py
             if (name, bits, mode) not in self.cache:
                 self.cache[name, bits, mode] = clip_quant(w, bits) if mode == "clip" else kmeans_quant(w, bits)
             q, *rest = self.cache[name, bits, mode]

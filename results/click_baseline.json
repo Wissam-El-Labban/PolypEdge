@@ -1,0 +1,9 @@
+{
+ "radius_frac_of_short_side": 0.23,
+ "disc_point_dice": 0.627,
+ "fp32_point_dice": 0.597,
+ "fp32_minus_disc_ci": [
+  -0.131,
+  0.066
+ ]
+}
