@@ -38,6 +38,24 @@ Outputs: `results/compression.csv` (Dice and size per config, with paired-bootst
 Notes: this simulates quantization, so it shows accuracy and size, not speed. Always read box Dice next to the
 no-model baselines and point Dice. With n=50, differences of a few hundredths are noise.
 
+## Web demo: before and after compression
+    .venv/bin/python src/get_data.py 50 && .venv/bin/python src/get_data.py calib 16
+    .venv/bin/python src/full_eval.py              # once: downloads all 1,000 images (about 8 min on an A10G)
+    .venv/bin/python src/export.py --score         # once: writes and checks models/*.pedge
+    .venv/bin/python src/webdemo.py                # then open http://localhost:8000
+Add `--device cpu` without a GPU, `--port N` to change the port, `--snapshot` to write backup images to `results/demo/`.
+
+The server listens on this machine only. On a remote server, VS Code forwards the port (Ports tab, 8000), or use
+`ssh -L 8000:localhost:8000 USER@SERVER`. Do not open the port to the internet.
+
+Every model gets the same image and the same prompt. Files on disk: 139.3 MB full size, 35.1 MB packed, 33.0 MB with
+Huffman coding. The gain is file size only: weights are unpacked to FP32 to run, so speed and memory are about the same.
+Gallery images follow a fixed rule (3 typical, 2 best, 2 worst, biggest change), by FP32 box Dice on the 934 new images.
+
+Two-minute talk: (1) open the first Typical image and press "Use tested box", compare Before and After; (2) show the size
+bars; (3) tick "Show 25 MB"; (4) open "Biggest change" to show where compression fails; (5) press "Use tested click" and
+point at the table: on average a plain circle (0.633) beats the full-size model (0.592) on clicks.
+
 ## Slides
     cd slides && pdflatex prototype.tex
 
