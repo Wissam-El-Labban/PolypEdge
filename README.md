@@ -39,14 +39,21 @@ Notes: this simulates quantization, so it shows accuracy and size, not speed. Al
 no-model baselines and point Dice. With n=50, differences of a few hundredths are noise.
 
 ## Web demo: before and after compression
-    .venv/bin/python src/get_data.py 50 && .venv/bin/python src/get_data.py calib 16
-    .venv/bin/python src/full_eval.py              # once: downloads all 1,000 images (about 8 min on an A10G)
-    .venv/bin/python src/export.py --score         # once: writes and checks models/*.pedge
-    .venv/bin/python src/webdemo.py                # then open http://localhost:8000
-Add `--device cpu` without a GPU, `--port N` to change the port, `--snapshot` to write backup images to `results/demo/`.
+On Linux, one command. It installs and downloads anything missing (first time: several GB), then starts:
 
-The server listens on this machine only. On a remote server, VS Code forwards the port (Ports tab, 8000), or use
-`ssh -L 8000:localhost:8000 USER@SERVER`. Do not open the port to the internet.
+    ./run_demo.sh
+Open http://localhost:8000 when it prints `Ready`. Ctrl+C stops it. Options: `--device cpu` (no GPU), `--port N`,
+`--threads N`, `--snapshot` (no browser: prints scores and writes pictures to `results/demo/`).
+The server listens on its own machine only. If git, curl or OpenCV's system libraries are missing, it asks for sudo.
+
+By hand, after Setup above:
+
+    .venv/bin/python src/get_data.py 50 && .venv/bin/python src/get_data.py calib 16
+    (cd src && ../.venv/bin/python -c 'import json; from full_eval import fetch, ROOT; s = json.loads((ROOT / "data/sample.json").read_text()); fetch(s["revision"], s["repo"])')
+    .venv/bin/python src/export.py                 # writes and checks models/*.pedge
+    .venv/bin/python src/webdemo.py
+To repeat the 984-image evaluation itself: `.venv/bin/python src/full_eval.py` (about 8 min on an A10G).
+To stop a demo that is still running: `pkill -f '[w]ebdemo.py'`
 
 Every model gets the same image and the same prompt. Files on disk: 139.3 MB full size, 35.1 MB packed, 33.0 MB with
 Huffman coding. The gain is file size only: weights are unpacked to FP32 to run, so speed and memory are about the same.
