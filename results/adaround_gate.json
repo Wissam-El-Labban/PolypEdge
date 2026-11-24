@@ -1,0 +1,8 @@
+{
+ "layer": "image_encoder.backbone.stages.3.op_list.1.main.point_conv.conv",
+ "seconds": 2.5,
+ "group_err": 0.012354003265500069,
+ "adaround_err": 0.004762033000588417,
+ "reduction": 0.6145352321634134,
+ "gate_pass": true
+}
