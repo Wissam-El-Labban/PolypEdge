@@ -1,6 +1,9 @@
 """Simulated weight quantization of EfficientViT-SAM-L0: accuracy and size only, NOT speed."""
 import csv
+import hashlib
 import json
+import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -160,10 +163,11 @@ def plot(rows, base):
     import matplotlib.pyplot as plt
     series = {"Plain per-channel": ("W8 channel", "W4 channel"), "Group": ("W8 group", "W4 group"),
               "Group + AWQ scaling": ("W8 awq", "W4 awq"),
-              "Mixed 4/8/32 + AWQ": tuple(f"Mixed {b}MB" for b in (25, 35, 45, 60))}
+              "Mixed 4/8/32 + AWQ": tuple(f"Mixed {b}MB" for b in (25, 35, 45, 60)),
+              "Mixed 4/8/32, no AWQ": tuple(f"Mixed {b}MB no AWQ" for b in (25, 35, 45, 60))}
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.6), sharex=True)
     for ax, k, refs in zip(axes, ("box_dice", "point_dice"), (("box_fill", "ellipse_fill"), ("full_image",))):
-        for (label, cfg), color, mk in zip(series.items(), ("#767676", "#D55E00", "#0072B2", "#009E73"), "xs^o"):
+        for (label, cfg), color, mk in zip(series.items(), ("#767676", "#D55E00", "#0072B2", "#009E73", "#CC79A7"), "xs^oD"):
             r = sorted((x for x in rows if x["config"] in cfg), key=lambda x: x["weight_mb"])
             ax.plot([x["weight_mb"] for x in r], [x[k] for x in r], color=color, marker=mk, label=label)
         ax.axhline(rows[0][k], color="black", ls="--", lw=1, label="FP32, 139 MB")
@@ -181,9 +185,22 @@ def plot(rows, base):
 def main():
     c = Compressor()
     print("no-model baselines", no_model_baselines(c.names), flush=True)
-    rows, base, rng = [], {}, np.random.default_rng(0)
+    rows, base = [], {}
+    # Finished rows survive an interruption; a change to the code or image lists starts a new file.
+    h = hashlib.sha256()
+    for f in (*sorted(Path(__file__).parent.glob("*.py")), ROOT / "data" / "sample.json", ROOT / "data" / "calib.json"):
+        h.update(f.read_bytes())
+    ckpt = ROOT / "results" / f"compression_partial_{h.hexdigest()[:10]}.jsonl"
+    done = {}
+    if ckpt.exists():
+        done = {x["config"]: x for x in map(json.loads, ckpt.read_text().splitlines())}
 
     def run(tag, plan):
+        if tag in done and tag != "FP32 again" and rows:  # FP32 is always rerun: the diffs need its scores
+            rows.append(done[tag])
+            print("resumed", done[tag], flush=True)
+            return
+        start, rng = time.time(), np.random.default_rng(0)
         mb = c.apply(plan)
         s = score(c.p, c.names)
         d = {k: np.array([x["dice"] for x in s if x["prompt"] == k]) for k in ("box", "point")}
@@ -195,7 +212,10 @@ def main():
             b = diff[rng.integers(0, len(diff), (5000, len(diff)))].mean(1)
             row[f"{k}_diff_lo"], row[f"{k}_diff_hi"] = (round(float(v), 3) for v in np.percentile(b, [2.5, 97.5]))
         rows.append(row)
-        print(row, flush=True)
+        if tag not in done:
+            with open(ckpt, "a") as f:
+                f.write(json.dumps(row) + "\n")
+        print(row, f"{time.time() - start:.0f}s", flush=True)
 
     run("FP32", {})
     for bits in (8, 4):
@@ -213,7 +233,7 @@ def main():
         run(f"Mixed {budget}MB", plan)
     opts = [(4, "group"), (8, "group")]  # ablation: same search without AWQ scaling
     sens = c.sensitivity(opts)
-    for budget in (35, 45, 60):
+    for budget in (25, 35, 45, 60):
         run(f"Mixed {budget}MB no AWQ", c.search(sens, opts, budget))
     run("FP32 again", {})
     assert rows[-1]["point_dice"] == rows[0]["point_dice"]
