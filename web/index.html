@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PolypEdge</title><style>
-:root{--dark:#0b3c49;--teal:#1b7f8c;--orange:#e4572e;--ink:#1e2a30;--soft:#f1f5f6;--line:#d3dadd;--mute:#5c6b73}
+:root{--dark:#0b3c49;--teal:#1b7f8c;--orange:#e4572e;--ink:#1e2a30;--soft:#f1f5f6;--line:#d3dadd;--mute:#5c6b73;--purple:#5a3ca0;--green:#2e7d4f}
 *{box-sizing:border-box}body{margin:0;font:15px/1.4 Calibri,Carlito,"Segoe UI",sans-serif;color:var(--ink);background:#fff}
 header{background:var(--dark);color:#fff;padding:12px 24px;display:flex;gap:20px;align-items:baseline;flex-wrap:wrap}
 h1{font:700 28px Cambria,Caladea,Georgia,serif;margin:0}header span{color:#bfe3e8}header b{margin-left:auto;font-weight:400;font-size:13px;color:#bfe3e8}
@@ -10,10 +10,12 @@ main{padding:14px 24px 28px;max-width:1500px;margin:auto}
 #gallery button.on{border-color:var(--orange)}#gallery img{width:100%;height:68px;object-fit:cover;display:block;border-radius:3px}
 .bar{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:10px 0}
 .bar button,.bar label.up{border:1px solid var(--teal);color:var(--teal);background:#fff;border-radius:5px;padding:5px 12px;font:inherit;cursor:pointer}
+.bar button.sl{border-color:var(--orange);color:var(--orange)}
 button:focus-visible,label.up:focus-within,input:focus-visible,select:focus-visible{outline:3px solid var(--orange);outline-offset:1px}
-.bar button:disabled{opacity:.45;cursor:default}select{font:inherit;padding:4px}
+.bar button:disabled{opacity:.45;cursor:default}select{font:inherit;padding:4px}label.off{opacity:.45}
 #panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
 .p{background:var(--soft);border-radius:6px;padding:10px}.p h2{margin:0 0 2px;font-size:17px;color:var(--teal)}.p.a h2{color:var(--orange)}
+.p.r h2{color:var(--green)}.p.o h2{color:var(--purple)}
 .p small{color:var(--mute);display:block;min-height:20px}.p canvas{width:100%;display:block;background:#dde4e6;border-radius:4px}
 #draw{cursor:crosshair;touch-action:none}.score{font:700 24px Cambria,Caladea,serif;color:var(--dark);min-height:34px}
 .score em{font:400 13px Calibri,Carlito,sans-serif;color:var(--mute)}
@@ -21,15 +23,21 @@ button:focus-visible,label.up:focus-within,input:focus-visible,select:focus-visi
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;margin-top:16px}
 h3{margin:0 0 6px;font:700 18px Cambria,Caladea,serif;color:var(--dark)}table{border-collapse:collapse;width:100%}
 td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:right}td:first-child,th:first-child{text-align:left}th{background:var(--dark);color:#fff}
-.sz{display:grid;grid-template-columns:150px 1fr 70px;gap:8px;align-items:center;margin:5px 0}.sz i{display:block;height:18px;background:var(--teal);border-radius:3px;min-width:2px}.sz.a i{background:var(--orange)}
-.note{color:var(--mute);font-size:13px}
+tr.hi td{font-weight:700}
+.sz{display:grid;grid-template-columns:170px 1fr 70px;gap:8px;align-items:center;margin:5px 0}.sz i{display:block;height:18px;background:var(--teal);border-radius:3px;min-width:2px}
+.sz.a i{background:var(--orange)}.sz.r i{background:var(--green)}.sz.o i{background:var(--purple)}
+.note{color:var(--mute);font-size:13px}.take{margin:6px 0 0;font-weight:700;color:var(--dark)}
+h2.sec{font:700 22px Cambria,Caladea,serif;color:var(--dark);margin:28px 0 0;border-top:1px solid var(--line);padding-top:14px}
 </style></head><body>
 <header><h1>PolypEdge</h1><span>Same image, same prompt: full-size AI vs compressed AI</span><b>Research prototype, not a diagnostic tool</b></header>
 <main><div id="gallery"></div>
 <div class="bar"><label class="up">Upload image<input id="file" type="file" accept="image/jpeg,image/png" style="position:absolute;opacity:0;width:1px"></label>
 <button id="tbox" disabled>Use tested box</button><button id="tpoint" disabled>Use tested click</button>
+<button id="shift" class="sl" disabled title="Move the box by 20% of its size in a random direction">Shift box 20%</button>
+<button id="loose" class="sl" disabled title="Grow every side of the box by 25%">Loosen box 25%</button>
 <label><input type="checkbox" id="truth"> Show correct outline</label>
-<label><input type="checkbox" id="far"> Show 25 MB (too far)</label>
+<label id="l-far"><input type="checkbox" id="far"> Show 25 MB (too far + retrained)</label>
+<label id="l-ort"><input type="checkbox" id="ort"> Show 8-bit on CPU</label>
 <label><input type="checkbox" id="diff"> Show differences</label>
 <label>No-AI baseline <select id="base"><option value="">none</option><option value="fill">Fill the box</option><option value="ellipse">Oval in the box</option><option value="circle">Circle at the click</option></select></label></div>
 <div id="msg" role="status">Choose an image, then drag a box around the polyp (or click on it).</div>
@@ -38,16 +46,35 @@ td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:right}td:fi
 <div class="p"><h2>Before: full size</h2><small id="t-before"></small><canvas id="c-before"></canvas><div class="score" id="s-before"></div></div>
 <div class="p a"><h2>After: compressed</h2><small id="t-after"></small><canvas id="c-after"></canvas><div class="score" id="s-after"></div></div>
 <div class="p" id="p-far" hidden><h2>Too far: 25 MB</h2><small id="t-far"></small><canvas id="c-far"></canvas><div class="score" id="s-far"></div></div>
+<div class="p r" id="p-retrained" hidden><h2>25 MB, retrained</h2><small id="t-retrained"></small><canvas id="c-retrained"></canvas><div class="score" id="s-retrained"></div></div>
+<div class="p o" id="p-ort" hidden><h2>8-bit on CPU</h2><small id="t-ort"></small><canvas id="c-ort"></canvas><div class="score" id="s-ort"></div></div>
 <div class="p" id="p-diff" hidden><h2>Where they differ</h2><small>Before and After disagree on the orange pixels</small><canvas id="c-diff"></canvas><div class="score" id="s-diff"></div></div>
 <div class="p" id="p-base" hidden><h2 id="h-base">No AI</h2><small id="t-base">A simple shape, no model</small><canvas id="c-base"></canvas><div class="score" id="s-base"></div></div>
 </div>
 <div class="two"><section><h3>File size on disk</h3><div id="sizes"></div>
-<p class="note">Measured from the real files. The gain is file size only: weights are unpacked to run, so time and memory stay about the same.</p></section>
+<p class="note">Measured from the real files. For the compressed .pedge files the gain is size only: weights are unpacked to run, so time and memory stay about the same. The 8-bit model really runs with 8-bit arithmetic, so it is also faster.</p></section>
 <section><h3>Average over <span id="n"></span> new images</h3><table id="avg"></table>
-<p class="note">Dice, 0 to 1. One image is an example; this average is the evidence. Tested prompts come from the correct outlines, so hand-drawn boxes will be less perfect.</p></section></div></main>
+<p class="note">Dice, 0 to 1. One image is an example; this average is the evidence. Tested prompts come from the correct outlines, so hand-drawn boxes will be less perfect.</p></section></div>
+<h2 class="sec">Final experiments</h2>
+<div class="two">
+<section><h3>Real speed on a CPU</h3><table id="r-speed"></table>
+<p class="take">Only full 8-bit math is faster (2.3x), but its masks get much worse.</p>
+<p class="note">4 CPU threads, median of 50 runs, image encoder only. Box Dice on 50 images.</p></section>
+<section><h3>Sloppy boxes (box Dice, 984 images)</h3><table id="r-sloppy"></table>
+<p class="take">A badly drawn box costs far more than compression. At a 20% shift a plain oval beats the AI.</p>
+<p class="note">Shift: the box moves by a share of its size. Loose: every side grows. Same boxes for every row.</p></section>
+<section><h3>Bigger models (984 images)</h3><table id="r-models"></table>
+<p class="take">With a box, bigger models are no better. They help only a little with clicks.</p>
+<p class="note">Full precision. CPU time: image encoder, 4 threads.</p></section>
+<section><h3>Retraining at 25 MB (<span id="r-n"></span> test images)</h3><table id="r-retrain"></table>
+<p class="take">Same 25 MB file, retrained for <span id="r-min"></span> minutes to copy the full model: clicks nearly back to full size.</p>
+<p class="note">Test images were never used in training. The gallery above uses only these test images.</p></section>
+</div></main>
 <script>
-const $=i=>document.getElementById(i),S={img:null,meta:null,res:null,drag:null,kind:null,prompt:null,seq:0};
-const COL={before:[27,127,140],after:[228,87,46],far:[90,60,160],base:[90,100,105],truth:[40,170,60],differ:[228,87,46]};
+const $=i=>document.getElementById(i),S={img:null,meta:null,res:null,drag:null,kind:null,prompt:null,seq:0,boxRef:null,tight:null,panels:[]};
+const COL={before:[27,127,140],after:[228,87,46],far:[90,60,160],retrained:[46,125,79],ort:[90,60,160],base:[90,100,105],truth:[40,170,60],differ:[228,87,46]};
+const NAME={before:'Before',after:'After',far:'25 MB',retrained:'Retrained',ort:'8-bit'};
+const MODELS=['before','after','far','retrained','ort'];
 function msg(t,e){$('msg').textContent=t;$('msg').className=e?'err':''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:b instanceof Blob?b:JSON.stringify(b)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
 function pic(src){return new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=src})}
@@ -61,41 +88,68 @@ function layer(m,w,h,c,fill){const o=document.createElement('canvas');o.width=w;
 function draw(id,layers){const c=$(id),m=S.meta;c.width=m.width;c.height=m.height;const x=c.getContext('2d');x.drawImage(S.img,0,0);layers.forEach(l=>l&&x.drawImage(l,0,0));return x}
 function prompt(){if(!S.meta)return;const x=draw('draw',[$('truth').checked&&S.truth?layer(S.truth,S.meta.width,S.meta.height,COL.truth,0):null]);
  const w=Math.max(2,S.meta.width/200);x.lineWidth=w;x.strokeStyle='#e4572e';x.fillStyle='#e4572e';const p=S.prompt;
+ if(p&&p.box&&S.sloppy&&S.boxRef){const b=S.boxRef;x.setLineDash([3*w,2*w]);x.strokeStyle='#ffffff';x.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);x.setLineDash([]);x.strokeStyle='#e4572e'}
  if(p&&p.box)x.strokeRect(p.box[0],p.box[1],p.box[2]-p.box[0],p.box[3]-p.box[1]);
  if(p&&p.point){x.beginPath();x.arc(p.point[0],p.point[1],3*w,0,7);x.fill();x.strokeStyle='#fff';x.stroke()}}
 function score(id,d,extra){$(id).innerHTML=(d==null?'':'Dice '+d.toFixed(3)+' ')+'<em>'+(extra||'')+'</em>'}
+function sub(k){const e=S.meta.encoder_ms,R=S.res&&S.res.results;
+ if(k=='ort')return 'CPU: encoder '+e.ort+' ms'+(e.fp32_cpu?' (full size on this CPU: '+e.fp32_cpu+' ms)':'');
+ return 'Encoder '+e[k]+' ms'+(R?', decoder '+R[k].decoder_ms+' ms':'')}
 function paint(){if(!S.meta)return;prompt();const {width:w,height:h}=S.meta,R=S.res&&S.res.results,tr=$('truth').checked&&S.truth?layer(S.truth,w,h,COL.truth,0):null;
- $('p-far').hidden=!$('far').checked;$('p-diff').hidden=!$('diff').checked;$('p-base').hidden=!$('base').value;
- for(const k of['before','after','far']){$('t-'+k).textContent='Encoder '+S.meta.encoder_ms[k]+' ms'+(R?', decoder '+R[k].decoder_ms+' ms':'');
+ const has=k=>S.panels.includes(k);
+ $('p-far').hidden=!$('far').checked;$('p-retrained').hidden=!$('far').checked||!has('retrained');$('p-ort').hidden=!$('ort').checked||!has('ort');
+ $('p-diff').hidden=!$('diff').checked;$('p-base').hidden=!$('base').value;
+ for(const k of MODELS){if(!has(k))continue;$('t-'+k).textContent=sub(k);
   draw('c-'+k,[R?layer(S.m[k],w,h,COL[k],80):null,tr]);score('s-'+k,R?R[k].dice:null,R?'area '+R[k].area+'%':'')}
  draw('c-diff',[R?layer(S.m.differ,w,h,COL.differ,255):null]);$('s-diff').innerHTML=R?'Overlap '+S.res.overlap.toFixed(3)+' <em>'+S.res.differ_pct+'% of pixels differ</em>':'';
- const b=$('base').value;if(b){const has=R&&R[b];$('h-base').textContent='No AI: '+$('base').selectedOptions[0].text.toLowerCase();
-  $('t-base').textContent=R&&!has?'This shape needs a '+(b=='circle'?'click':'box'):'A simple shape, no model';
-  draw('c-base',[has?layer(S.m[b],w,h,COL.base,80):null,tr]);score('s-base',has?R[b].dice:null,'')}}
-async function opened(p){const n=++S.seq;msg('Running the three image encoders...');
+ const b=$('base').value;if(b){const hb=R&&R[b];$('h-base').textContent='No AI: '+$('base').selectedOptions[0].text.toLowerCase();
+  $('t-base').textContent=R&&!hb?'This shape needs a '+(b=='circle'?'click':'box'):'A simple shape, no model';
+  draw('c-base',[hb?layer(S.m[b],w,h,COL.base,80):null,tr]);score('s-base',hb?R[b].dice:null,'')}
+ $('shift').disabled=$('loose').disabled=!S.boxRef}
+async function opened(p){const n=++S.seq;msg('Running the image encoders...');
  try{const m=await p,i=await pic('data:image/jpeg;base64,'+m.jpeg),t=m.truth?await mask(m.truth):null;if(n!=S.seq)return;
-  Object.assign(S,{meta:m,img:i,truth:t,res:null,m:{},prompt:null});$('tbox').disabled=$('tpoint').disabled=!m.tested;$('truth').disabled=!t;
+  Object.assign(S,{meta:m,img:i,truth:t,res:null,m:{},prompt:null,boxRef:null,tight:null});$('tbox').disabled=$('tpoint').disabled=!m.tested;$('truth').disabled=!t;
   if(!t)$('truth').checked=false;msg(t?'Drag a box around the polyp, or click on it.':'Uploaded image: no correct outline, so no Dice score. Drag a box or click.');paint();return true}
  catch(e){if(n==S.seq)msg(e.message,1)}}
-async function ask(q){if(!S.meta)return;const n=++S.seq;S.prompt=q;prompt();msg('Running...');
+function dices(r){const o={};for(const k of MODELS)if(r.results[k]&&r.results[k].dice!=null)o[k]=r.results[k].dice;return o}
+async function ask(q,how){if(!S.meta)return;const n=++S.seq;S.sloppy=!!how;if(q.box&&!how)S.boxRef=q.box;S.prompt=q;prompt();msg('Running...');
  try{const r=await post('/api/predict',{id:S.meta.id,...q}),m={differ:await mask(r.differ)};
   for(const k in r.results)m[k]=await mask(r.results[k].mask);if(n!=S.seq)return;S.res=r;S.m=m;
-  msg('Before and After overlap '+r.overlap.toFixed(3)+'. '+(r.kind=='box'?'Same box for every model.':'Same click for every model. On average a plain circle beats the AI on clicks (see the table).'));paint()}
+  if(q.box&&!how)S.tight=dices(r);
+  if(how&&S.tight&&Object.keys(S.tight).length){const d=dices(r);
+   msg(how+' (white dashes: the box before). Dice change: '+Object.keys(d).filter(k=>k in S.tight).map(k=>NAME[k]+' '+(d[k]-S.tight[k]>=0?'+':'')+(d[k]-S.tight[k]).toFixed(3)).join(', ')+'. Press again for another direction.')}
+  else msg('Before and After overlap '+r.overlap.toFixed(3)+'. '+(r.kind=='box'?'Same box for every model.':'Same click for every model. On average a plain circle beats the AI on clicks (see the table).'));paint()}
  catch(e){if(n==S.seq)msg(e.message,1)}}
+function sloppy(kind){const b=S.boxRef,{width:W,height:H}=S.meta;if(!b)return;let [x0,y0,x1,y1]=b;const w=x1-x0,h=y1-y0;
+ if(kind=='shift'){const a=Math.random()*2*Math.PI,dx=.2*w*Math.cos(a),dy=.2*h*Math.sin(a);x0+=dx;x1+=dx;y0+=dy;y1+=dy}
+ else{x0-=.25*w;x1+=.25*w;y0-=.25*h;y1+=.25*h}
+ const c=(v,lo,hi)=>Math.round(Math.min(hi,Math.max(lo,v)));
+ ask({box:[c(x0,0,W-1),c(y0,0,H-1),c(x1,1,W),c(y1,1,H)]},kind=='shift'?'Box shifted by 20%':'Box loosened by 25%')}
 const C=$('draw');function at(e){const r=C.getBoundingClientRect(),m=S.meta;return[Math.min(m.width,Math.max(0,(e.clientX-r.left)*m.width/r.width)),Math.min(m.height,Math.max(0,(e.clientY-r.top)*m.height/r.height))].map(Math.round)}
 const norm=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
-C.onpointerdown=e=>{if(!S.meta)return;C.setPointerCapture(e.pointerId);S.drag=at(e)};
+C.onpointerdown=e=>{if(!S.meta)return;C.setPointerCapture(e.pointerId);S.drag=at(e);S.sloppy=false};
 C.onpointermove=e=>{if(S.drag){S.prompt={box:norm(S.drag,at(e))};prompt()}};
 C.onpointerup=e=>{if(!S.drag)return;const a=S.drag,b=at(e);S.drag=null;ask(Math.abs(a[0]-b[0])>5&&Math.abs(a[1]-b[1])>5?{box:norm(a,b)}:{point:b})};
 C.onpointercancel=()=>{S.drag=null};
 $('tbox').onclick=()=>ask({box:S.meta.tested.box});$('tpoint').onclick=()=>ask({point:S.meta.tested.point});
-for(const i of['truth','far','diff','base'])$(i).onchange=paint;
+$('shift').onclick=()=>sloppy('shift');$('loose').onclick=()=>sloppy('loose');
+for(const i of['truth','far','ort','diff','base'])$(i).onchange=paint;
 $('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;document.querySelectorAll('#gallery button').forEach(b=>b.classList.remove('on'));
  if(f.size>10485760)return msg('File is too large (10 MB limit)',1);opened(post('/api/upload',f))};
-fetch('/api/info').then(r=>r.json()).then(I=>{for(const g of I.gallery){const b=document.createElement('button');b.innerHTML='<img alt="" src="/thumb/'+g.name+'">'+g.label;
+const f3=v=>v==null||v===''?'-':Number(v).toFixed(3);
+function table(id,head,rows,hi){$(id).innerHTML='<tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map((r,i)=>'<tr'+(i===hi?' class="hi"':'')+'>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}
+fetch('/api/info').then(r=>r.json()).then(I=>{S.panels=I.panels;
+ if(!I.panels.includes('ort')){$('ort').disabled=true;$('l-ort').classList.add('off');$('l-ort').title='Build it with: python src/onnx_bench.py --build'}
+ for(const g of I.gallery){const b=document.createElement('button');b.innerHTML='<img alt="" src="/thumb/'+g.name+'">'+g.label;
   b.onclick=()=>{document.querySelectorAll('#gallery button').forEach(x=>x.classList.toggle('on',x==b));opened(post('/api/image',{name:g.name}))};$('gallery').append(b)}
- const mx=I.bytes.fp32;for(const[k,l,c]of[['fp32','Before: full size',''],['mixed35','After: packed','a'],['mixed35_huffman','After: + Huffman (shown)','a'],['mixed25','Too far','']])
-  $('sizes').insertAdjacentHTML('beforeend','<div class="sz '+c+'"><span>'+l+'</span><i style="width:'+100*I.bytes[k]/mx+'%"></i><span>'+(I.bytes[k]/1e6).toFixed(1)+' MB</span></div>');
+ const mx=I.bytes.fp32;for(const[k,l,c]of[['fp32','Before: full size',''],['mixed35','After: packed','a'],['mixed35_huffman','After: + Huffman (shown)','a'],['mixed25','Too far: 25 MB',''],['qat25','25 MB, retrained','r'],['int8','8-bit ONNX (fast on CPU)','o']])
+  if(I.bytes[k])$('sizes').insertAdjacentHTML('beforeend','<div class="sz '+c+'"><span>'+l+'</span><i style="width:'+100*I.bytes[k]/mx+'%"></i><span>'+(I.bytes[k]/1e6).toFixed(1)+' MB</span></div>');
  $('n').textContent=I.averages.n;$('avg').innerHTML='<tr><th>Version</th><th>Box</th><th>Click</th></tr>'+I.averages.rows.map(r=>'<tr><td>'+r.name+'</td><td>'+(r.box||'-')+'</td><td>'+(r.point||'-')+'</td></tr>').join('');
+ const X=I.results;
+ table('r-speed',['Version','Encoder','Peak memory','Box'],X.speed.map(r=>[r.name,r.encoder_ms+' ms',Math.round(r.peak_mb)+' MB',f3(r.box)]),3);
+ table('r-sloppy',['',...X.sloppy.columns],X.sloppy.rows.map(r=>[r.name,...r.dice.map(f3)]));
+ table('r-models',['Model','Size','Box','Click','CPU'],X.models.map(r=>[r.name,Math.round(r.mb)+' MB',f3(r.box),f3(r.point),r.cpu_s+' s']),0);
+ table('r-retrain',['Version','Box','Click'],X.retrain.rows.map(r=>[r.name,f3(r.box),f3(r.point)]),2);
+ $('r-n').textContent=X.retrain.n;$('r-min').textContent=Math.round(X.retrain.minutes);
  document.querySelector('#gallery button').click()}).catch(()=>msg('Cannot reach the demo server.',1));
 </script></body></html>

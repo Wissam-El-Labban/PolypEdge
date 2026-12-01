@@ -38,7 +38,7 @@ system_install() {  # Debian/Ubuntu package names, then the Fedora ones
 
 command -v git >/dev/null && command -v curl >/dev/null || system_install "git curl ca-certificates" "git curl ca-certificates"
 
-packages_ready() { [ -x "$PY" ] && "$PY" -c 'from importlib.util import find_spec as f; import sys; sys.exit(any(f(m) is None for m in "torch torchvision numpy cv2 timm einops scipy huggingface_hub tqdm matplotlib omegaconf onnx onnxsim torchprofile triton segment_anything PIL".split()))' 2>/dev/null; }
+packages_ready() { [ -x "$PY" ] && "$PY" -c 'from importlib.util import find_spec as f; import sys; sys.exit(any(f(m) is None for m in "torch torchvision numpy cv2 timm einops scipy huggingface_hub tqdm matplotlib omegaconf onnx onnxsim torchprofile triton segment_anything PIL onnxruntime".split()))' 2>/dev/null; }
 if ! packages_ready; then
   command -v uv >/dev/null || { echo "== Installing uv (Python installer)"; curl -LsSf https://astral.sh/uv/install.sh | sh; }
   echo "== Installing Python 3.10 and packages into .venv (several GB, first time only)"
@@ -67,6 +67,10 @@ if [ "$(find data/kvasir-seg/Kvasir-SEG/images data/kvasir-seg/Kvasir-SEG/masks 
   echo "== Downloading the dataset images (about 60 MB)"
   (cd src && "../$PY" -c 'import json; from full_eval import fetch, ROOT; s = json.loads((ROOT / "data/sample.json").read_text()); fetch(s["revision"], s["repo"])')
 fi
+if [ ! -s models/qat25.pedge ]; then  # the retrained 25 MB model is part of the repository; never retrained here
+  echo "models/qat25.pedge is missing: restore it with: git checkout -- models/qat25.pedge" >&2
+  exit 1
+fi
 for m in fp32 mixed35 mixed35_huffman mixed25; do
   if [ ! -s "models/$m.pedge" ]; then
     echo "== Building the compressed models (under a minute on a GPU, much longer on a CPU)"
@@ -74,5 +78,10 @@ for m in fp32 mixed35 mixed35_huffman mixed25; do
     break
   fi
 done
+
+if [ ! -s models/onnx/encoder_int8_static.onnx ] || [ ! -s models/onnx/decoder_int8_static.onnx ]; then
+  echo "== Building the 8-bit models for the CPU panel (about 2 minutes, first time only)"
+  "$PY" src/onnx_bench.py --build
+fi
 
 exec "$PY" -u src/webdemo.py "$@"

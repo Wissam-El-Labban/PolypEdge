@@ -11,4 +11,5 @@ slides/*.nav
 slides/*.out
 slides/*.snm
 slides/*.toc
-models/
+models/*
+!models/qat25.pedge

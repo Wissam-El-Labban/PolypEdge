@@ -56,12 +56,36 @@ To repeat the 984-image evaluation itself: `.venv/bin/python src/full_eval.py` (
 To stop a demo that is still running: `pkill -f '[w]ebdemo.py'`
 
 Every model gets the same image and the same prompt. Files on disk: 139.3 MB full size, 35.1 MB packed, 33.0 MB with
-Huffman coding. The gain is file size only: weights are unpacked to FP32 to run, so speed and memory are about the same.
-Gallery images follow a fixed rule (3 typical, 2 best, 2 worst, biggest change), by FP32 box Dice on the 934 new images.
+Huffman coding, 25.1 MB for the 25 MB models. For these `.pedge` files the gain is file size only: weights are unpacked
+to FP32 to run, so speed and memory are about the same.
 
-Two-minute talk: (1) open the first Typical image and press "Use tested box", compare Before and After; (2) show the size
-bars; (3) tick "Show 25 MB"; (4) open "Biggest change" to show where compression fails; (5) press "Use tested click" and
-point at the table: on average a plain circle (0.633) beats the full-size model (0.592) on clicks.
+Panels beyond Before and After:
+- **Too far: 25 MB** and **25 MB, retrained**: tick "Show 25 MB". The retrained model is `models/qat25.pedge`, the exact
+  file behind `results/qat.json`. It is the one model file kept in git (SHA-256 `bf17fdb8…52358f2`), and the demo never
+  retrains it.
+- **8-bit on CPU**: tick "Show 8-bit on CPU". The static INT8 ONNX model really runs on the CPU (4 threads). Its
+  subtitle shows its live encoder time next to the full-size model timed on the same CPU. `run_demo.sh` builds its
+  files once with `src/onnx_bench.py --build` (about 2 minutes).
+- **Shift box 20% / Loosen box 25%**: rerun every model on a sloppier version of the last box. The dashed white box is
+  the original. The message line gives each model's Dice change.
+- **Final experiments**: tables from the committed results (real CPU speed, sloppy boxes, bigger models, retraining).
+
+Gallery images follow a fixed rule (3 typical, 2 best, 2 worst, biggest change) by FP32 box Dice. Candidates are only
+the 467 test images of the retraining split, so the retrained model's scores are fair. The biggest-change image is
+also the first Worst image, so the gallery shows 7. `--snapshot` checks that the retrained model reproduces its
+reported Dice on every gallery image.
+
+Talk (about 3 minutes):
+1. Open the first Typical image and press "Use tested box". Compare Before and After.
+2. Show the size bars.
+3. Tick "Show 25 MB": the old 25 MB model just draws the box, and the retrained one follows the polyp again.
+4. Tick "Show 8-bit on CPU": it is about 2.5 times faster than the full-size model on the same CPU, but the mask is
+   blotchy.
+5. Press "Shift box 20%" a few times: every model drops, often more than from compression.
+6. Open the first Worst image to show where the models fail.
+7. Press "Use tested click" and point at the table: on average a plain circle (0.633) beats the full-size model (0.592)
+   on clicks.
+8. Scroll to "Final experiments" for the averages behind each step.
 
 ## Final experiments
 All on the 984 images outside the calibration set, unless noted. Setup above, plus `checkpoints/` holding
