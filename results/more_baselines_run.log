@@ -1,0 +1,12 @@
+[0;93m2026-12-01 16:55:19.485515224 [W:onnxruntime:Default, device_discovery.cc:164 DiscoverDevicesForPlatform] GPU device discovery failed: device_discovery.cc:89 ReadFileContents Failed to open file: "/sys/class/drm/card0/device/vendor"[m
+sam_vit_b {'n': 984, 'params_m': 93.7, 'encoder_params_m': 89.7, 'fp32_mb': 374.9, 'box_dice': 0.898, 'point_dice': 0.66} 665s
+l1 {'n': 984, 'params_m': 47.7, 'encoder_params_m': 43.6, 'fp32_mb': 190.6, 'box_dice': 0.942, 'point_dice': 0.587} 115s
+l2 {'n': 984, 'params_m': 61.3, 'encoder_params_m': 57.3, 'fp32_mb': 245.3, 'box_dice': 0.941, 'point_dice': 0.647} 132s
+l0 cuda {'encoder_median_ms': 24.3, 'encoder_p95_ms': 29.9, 'decoder_median_ms': 5.2, 'decoder_p95_ms': 5.9}
+l0 cpu {'encoder_median_ms': 533.2, 'encoder_p95_ms': 545.0, 'decoder_median_ms': 59.9, 'decoder_p95_ms': 61.8}
+sam_vit_b cuda {'encoder_median_ms': 359.4, 'encoder_p95_ms': 361.7, 'decoder_median_ms': 6.0, 'decoder_p95_ms': 6.3}
+sam_vit_b cpu {'encoder_median_ms': 10001.9, 'encoder_p95_ms': 10253.3, 'decoder_median_ms': 60.0, 'decoder_p95_ms': 62.0}
+l1 cuda {'encoder_median_ms': 30.5, 'encoder_p95_ms': 33.6, 'decoder_median_ms': 5.4, 'decoder_p95_ms': 5.7}
+l1 cpu {'encoder_median_ms': 654.6, 'encoder_p95_ms': 666.3, 'decoder_median_ms': 60.3, 'decoder_p95_ms': 68.0}
+l2 cuda {'encoder_median_ms': 39.1, 'encoder_p95_ms': 42.2, 'decoder_median_ms': 5.5, 'decoder_p95_ms': 5.7}
+l2 cpu {'encoder_median_ms': 893.9, 'encoder_p95_ms': 907.7, 'decoder_median_ms': 60.2, 'decoder_p95_ms': 62.3}
