@@ -1,0 +1,14 @@
+exported
+quantized
+pytorch_fp32 {'point_dice_50': 0.607, 'box_dice_50': 0.939}
+fp32 {'point_dice_50': 0.607, 'box_dice_50': 0.939, 'file_mb': 147.7, 'encoder_mb': 123.0}
+int8_dynamic {'point_dice_50': 0.431, 'box_dice_50': 0.796, 'file_mb': 44.1, 'encoder_mb': 31.2}
+int8_static {'point_dice_50': 0.077, 'box_dice_50': 0.581, 'file_mb': 39.1, 'encoder_mb': 32.4}
+int8_static_conv {'point_dice_50': 0.057, 'box_dice_50': 0.747, 'file_mb': 56.8, 'encoder_mb': 32.1}
+accuracy written; now run with --latency on an idle machine
+pytorch_fp32 {'point_dice_50': 0.607, 'box_dice_50': 0.939, 'file_mb': 139.4, 'encoder_median_ms': 610.6, 'encoder_p95_ms': 752.9, 'decoder_median_ms': 58.0, 'decoder_p95_ms': 68.4, 'peak_rss_mb': 986.6, 'rss_before_model_mb': 641.7}
+fp32 {'point_dice_50': 0.607, 'box_dice_50': 0.939, 'file_mb': 147.7, 'encoder_mb': 123.0, 'max_feature_diff_vs_pytorch': 5.5e-05, 'encoder_median_ms': 956.2, 'encoder_p95_ms': 963.9, 'decoder_median_ms': 81.4, 'decoder_p95_ms': 88.1, 'peak_rss_mb': 660.9, 'rss_before_model_mb': 28.1}
+int8_dynamic {'point_dice_50': 0.431, 'box_dice_50': 0.796, 'file_mb': 44.1, 'encoder_mb': 31.2, 'encoder_median_ms': 989.8, 'encoder_p95_ms': 1003.6, 'decoder_median_ms': 73.0, 'decoder_p95_ms': 80.3, 'peak_rss_mb': 475.9, 'rss_before_model_mb': 28.1}
+int8_static {'point_dice_50': 0.077, 'box_dice_50': 0.581, 'file_mb': 39.1, 'encoder_mb': 32.4, 'encoder_median_ms': 268.2, 'encoder_p95_ms': 273.5, 'decoder_median_ms': 81.2, 'decoder_p95_ms': 85.2, 'peak_rss_mb': 323.5, 'rss_before_model_mb': 28.1}
+int8_static_conv {'point_dice_50': 0.057, 'box_dice_50': 0.747, 'file_mb': 56.8, 'encoder_mb': 32.1, 'encoder_median_ms': 423.3, 'encoder_p95_ms': 433.5, 'decoder_median_ms': 79.2, 'decoder_p95_ms': 87.6, 'peak_rss_mb': 682.8, 'rss_before_model_mb': 28.1}
+CHAIN_DONE
