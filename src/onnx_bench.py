@@ -3,7 +3,8 @@ Measures file size, encoder/decoder latency (4 threads), peak memory and Dice on
 Every variant is timed in its own subprocess, one after another, so the peak RSS belongs to that variant only.
 INT8 here means 8-bit weights and activations run as integer kernels; it is not the 4/8-bit .pedge storage format.
     python onnx_bench.py            # export, quantize, score; writes results/onnx_cpu.json
-    python onnx_bench.py --latency  # then, with nothing else running: latency and peak memory into the same file"""
+    python onnx_bench.py --latency  # then, with nothing else running: latency and peak memory into the same file
+    python onnx_bench.py --build    # only write models/onnx/*.onnx (the web demo needs them)"""
 import importlib.util
 import json
 import os
@@ -73,6 +74,48 @@ def child(variant, onnx_dir, inputs):
              for s, f in (("median", np.median), ("p95", lambda x: np.percentile(x, 95)))}
     stats.update(peak_rss_mb=round(peak_mb(), 1), rss_before_model_mb=round(base_rss, 1))
     print(json.dumps(stats))
+
+
+class OrtPredictor:
+    """Drop-in for EfficientViTSamPredictor (the parts model.predict, model.timed and webdemo.py use) that runs an
+    8-bit encoder and decoder with ONNX Runtime on the CPU. A CPU FP32 model supplies only the preprocessing,
+    coordinate mapping and mask upscaling, so masks match the all-ONNX pipeline scored in results/onnx_cpu.json."""
+
+    def __init__(self, onnx_dir, variant="int8_static", threads=THREADS):
+        import onnxruntime as ort
+        import torch
+
+        from model import load_predictor
+        self.ref = load_predictor("cpu")
+        self.model, self.device = self.ref.model, torch.device("cpu")
+        o = ort.SessionOptions()
+        o.intra_op_num_threads, o.inter_op_num_threads = threads, 1
+        self.enc, self.dec = (ort.InferenceSession(str(onnx_dir / f"{part}_{v}.onnx"), o,
+                                                   providers=["CPUExecutionProvider"])
+                              for part, v in (("encoder", variant), ("decoder", DECODER.get(variant, variant))))
+        self.features, self.is_image_set = None, False
+
+    def set_image(self, image):
+        import torch
+        from segment_anything.utils.transforms import ResizeLongestSide
+        self.original_size = image.shape[:2]
+        self.input_size = ResizeLongestSide.get_preprocess_shape(*self.original_size, self.model.image_size[0])
+        x = self.model.transform(image).unsqueeze(0).numpy().astype(np.float32)
+        self.features = torch.from_numpy(self.enc.run(None, {"input_image": x})[0])
+        self.is_image_set = True
+
+    def predict(self, point_coords=None, point_labels=None, box=None, multimask_output=False):
+        import torch
+        if box is not None:
+            c, lab = np.asarray(box, float).reshape(1, 2, 2), np.array([[2, 3]], np.float32)
+        else:
+            c, lab = np.asarray(point_coords, float)[None], np.asarray(point_labels, np.float32)[None]
+        self.ref.original_size, self.ref.input_size = self.original_size, self.input_size
+        c = self.ref.apply_coords(c).astype(np.float32)
+        low, iou = self.dec.run(None, {"image_embeddings": self.features.numpy(), "point_coords": c,
+                                       "point_labels": lab})
+        up = self.model.postprocess_masks(torch.from_numpy(low), self.input_size, self.original_size)
+        return (up > 0)[0].numpy(), iou.reshape(-1), low[0]
 
 
 def decoder_module(model):
@@ -188,6 +231,8 @@ def main():
             paths[part, "int8_static_conv"] = paths[part, "fp32"]
         pre.unlink()
     print("quantized", flush=True)
+    if "--build" in sys.argv:  # model files only (used by run_demo.sh); no scoring, no timing
+        return
 
     # 3. Accuracy on the 50 sample images, all-ONNX pipeline (PyTorch for the reference row).
     report = {}

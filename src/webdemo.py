@@ -20,7 +20,9 @@ from evaluate import dice_iou, load, prompts_from_mask
 from export import MODELS, load_packed
 from model import ROOT, predict, timed
 
-FILES = OrderedDict(before="fp32", after="mixed35_huffman", far="mixed25")
+FILES = OrderedDict(before="fp32", after="mixed35_huffman", far="mixed25", retrained="qat25")
+REQUIRED = ("before", "after", "far")  # the others are optional panels
+ONNX = MODELS / "onnx"
 MAX_UPLOAD, MAX_SIDE, KEEP = 10 * 1024 * 1024, 4096, 6
 
 
@@ -29,15 +31,19 @@ class BadRequest(Exception):
 
 
 def gallery():
-    """Fixed rule, not hand-picked: FP32 box Dice on the 934 new images (2 best, 3 nearest the median, 2 worst),
-    plus the largest FP32 to 35 MB change."""
+    """Fixed rule, not hand-picked: FP32 box Dice on the 467 test images of the retraining split, which the
+    retrained model never saw (2 best, 3 nearest the median, 2 worst), plus the largest FP32 to 35 MB change."""
+    from qat import split
+    test = set(split()[1])
     with open(ROOT / "results" / "metrics.csv") as f:
         old = {r["name"] for r in csv.DictReader(f)}
+    assert not old & test
     d = {}
     with open(ROOT / "results" / "full_eval_per_image.csv") as f:
         for r in csv.DictReader(f):
-            if r["prompt"] == "box" and r["name"] not in old and r["config"] in ("FP32", "Mixed 35MB group"):
+            if r["prompt"] == "box" and r["name"] in test and r["config"] in ("FP32", "Mixed 35MB group"):
                 d.setdefault(r["name"], {})[r["config"]] = float(r["dice"])
+    assert len(d) == len(test)
     fp = {n: v["FP32"] for n, v in d.items()}
     order = sorted(fp, key=lambda n: (fp[n], n))
     med = float(np.median(list(fp.values())))
@@ -57,6 +63,39 @@ def averages():
             ("Before (full size)", "FP32"), ("After (35 MB)", "Mixed 35MB group"), ("Too far (25 MB)", "Mixed 25MB group"),
             ("Box fill, no AI", "box fill"), ("Oval in box, no AI", "ellipse fill"),
             ("Circle at click, no AI", "disc at click"))])
+
+
+def results():
+    """The final experiments, read from the tracked result files, for the tables on the page."""
+    R = ROOT / "results"
+    cpu = json.loads((R / "onnx_cpu.json").read_text())
+    speed = [dict(name=label, encoder_ms=cpu[k]["encoder_median_ms"], peak_mb=cpu[k]["peak_rss_mb"],
+                  file_mb=cpu[k]["file_mb"], box=cpu[k]["box_dice_50"]) for k, label in (
+        ("pytorch_fp32", "PyTorch, full precision"), ("fp32", "ONNX, full precision"),
+        ("int8_dynamic", "ONNX 8-bit, dynamic"), ("int8_static", "ONNX 8-bit, static (shown live)"),
+        ("int8_static_conv", "ONNX 8-bit, conv layers only"))]
+    with open(R / "sloppy_prompts.csv") as f:
+        rows = list(csv.DictReader(f))
+    perturb = list(dict.fromkeys(r["perturbation"] for r in rows))
+    sloppy = dict(columns=perturb, rows=[dict(name=label, dice=[next(float(r["box_dice"]) for r in rows
+                                                                    if r["config"] == c and r["perturbation"] == p)
+                                                               for p in perturb])
+                                         for c, label in (("FP32", "Full size"), ("Mixed 35MB", "35 MB"),
+                                                          ("Mixed 25MB", "25 MB (too far)"),
+                                                          ("ellipse fill", "Oval in box, no AI"))])
+    mb = json.loads((R / "more_baselines.json").read_text())
+    with open(R / "full_eval.csv") as f:
+        l0 = next(r for r in csv.DictReader(f) if r["config"] == "FP32" and r["subset"] == "all")
+    models = [dict(name="EfficientViT-SAM L0 (ours)", mb=139.2, box=float(l0["box_dice"]), point=float(l0["point_dice"]),
+                   cpu_s=round(mb["l0"]["latency_cpu"]["encoder_median_ms"] / 1000, 2))]
+    models += [dict(name=label, mb=mb[k]["fp32_mb"], box=mb[k]["box_dice"], point=mb[k]["point_dice"],
+                    cpu_s=round(mb[k]["latency_cpu"]["encoder_median_ms"] / 1000, 2))
+               for k, label in (("l1", "EfficientViT-SAM L1"), ("l2", "EfficientViT-SAM L2"), ("sam_vit_b", "SAM ViT-B"))]
+    q = json.loads((R / "qat.json").read_text())
+    retrain = dict(n=q["setup"]["test"], minutes=q["setup"]["minutes"],
+                   rows=[dict(name=label, box=r["box_dice"], point=r["point_dice"]) for r, label in zip(
+                       q["results"], ("Full size", "25 MB, compressed only", "25 MB, retrained"))])
+    return dict(speed=speed, sloppy=sloppy, models=models, retrain=retrain)
 
 
 def png(mask):
@@ -82,18 +121,28 @@ def decode_upload(body):
 
 class App:
     def __init__(self, device):
-        missing = [f for f in FILES.values() if not (MODELS / f"{f}.pedge").exists()]
+        missing = [FILES[k] for k in REQUIRED if not (MODELS / f"{FILES[k]}.pedge").exists()]
         if missing:
             raise SystemExit(f"Missing model files {missing}: run src/export.py first")
-        self.models = {k: load_packed(MODELS / f"{f}.pedge", device) for k, f in FILES.items()}
+        self.models = {k: load_packed(MODELS / f"{f}.pedge", device) for k, f in FILES.items()
+                       if (MODELS / f"{f}.pedge").exists()}
+        self.timing = {}  # timed when an image opens, but no panel
+        if (ONNX / "encoder_int8_static.onnx").exists() and (ONNX / "decoder_int8_static.onnx").exists():
+            from onnx_bench import OrtPredictor
+            self.models["ort"] = OrtPredictor(ONNX)  # always CPU: that is what it measures
+            self.timing["fp32_cpu"] = self.models["ort"].ref  # full size on the same CPU, for a fair comparison
         self.repeats = 3
         self.lock, self.images = threading.Lock(), OrderedDict()
         self.gallery = gallery()
         self.allowed = {g["name"] for g in self.gallery}
         self.radius = json.loads((ROOT / "results" / "click_baseline.json").read_text())["radius_frac_of_short_side"]
-        size = {f: (MODELS / f"{f}.pedge").stat().st_size for f in ("fp32", "mixed35", "mixed35_huffman", "mixed25")}
-        self.info = dict(gallery=self.gallery, averages=averages(), bytes=size, device=device)
-        for p in self.models.values():  # warm-up, not timed
+        size = {f: (MODELS / f"{f}.pedge").stat().st_size
+                for f in ("fp32", "mixed35", "mixed35_huffman", "mixed25", "qat25") if (MODELS / f"{f}.pedge").exists()}
+        if "ort" in self.models:
+            size["int8"] = sum((ONNX / f"{p}_int8_static.onnx").stat().st_size for p in ("encoder", "decoder"))
+        self.info = dict(gallery=self.gallery, averages=averages(), bytes=size, device=device,
+                         panels=list(self.models), results=results())
+        for p in [*self.models.values(), *self.timing.values()]:  # warm-up, not timed
             for _ in range(3):
                 p.set_image(np.zeros((512, 512, 3), np.uint8))
                 predict(p, point=[256, 256])
@@ -103,13 +152,15 @@ class App:
         with self.lock:
             # Fair timing: an untimed warm-up, then rotated order and the median. Whichever model runs first in a
             # new thread pays the start-up cost, which would look like a speed difference that is not real.
-            keys, ms, feats = list(self.models), {k: [] for k in self.models}, {}
+            every = {**self.models, **self.timing}
+            keys, ms, feats = list(every), {k: [] for k in every}, {}
             self.models[keys[0]].set_image(image)
             for i in range(self.repeats):
                 for k in keys[i % len(keys):] + keys[:i % len(keys)]:
-                    p = self.models[k]
+                    p = every[k]
                     ms[k].append(timed(p, p.set_image, image)[1])
-                    feats[k] = (p.features, p.original_size, p.input_size)
+                    if k in self.models:
+                        feats[k] = (p.features, p.original_size, p.input_size)
             enc = {k: round(float(np.median(v)), 1) for k, v in ms.items()}
             key = uuid.uuid4().hex
             self.images[key] = dict(image=image, gt=gt, feats=feats)
@@ -238,26 +289,36 @@ def snapshot(app):
     """Static backup for the talk: image with truth, before, after, too far, for every gallery image."""
     out = ROOT / "results" / "demo"
     out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.png"):  # the gallery can change; do not leave pictures of an older one
+        old.unlink()
+    with open(ROOT / "results" / "qat_test_per_image.csv") as f:  # the retrained model's reported scores
+        reported = {r["name"]: float(r["QAT Mixed 25MB|box"]) for r in csv.DictReader(f)}
+    titles = [(k, t) for k, t in (("before", "Before 139 MB"), ("after", "After 33 MB"), ("far", "Too far 25 MB"),
+                                  ("retrained", "Retrained 25 MB"), ("ort", "8-bit CPU")) if k in app.models]
     for i, g in enumerate(app.gallery):
         image, gt = load(g["name"])
         meta = app.open_gallery(g["name"])
         r = app.run(dict(id=meta["id"], box=meta["tested"]["box"]))["results"]
+        # The committed retrained model must reproduce its reported per-image score. (Only printed for before/after:
+        # those scores came from an A10G, and the worst images differ by about 0.01 on other GPUs with the same weights.)
+        want = reported.get(g["name"])
+        if "retrained" in r and want is not None:
+            assert abs(r["retrained"]["dice"] - want) <= 0.002, (g["name"], r["retrained"]["dice"], want)
         tiles = []
-        for title, m in (("Correct outline", gt), *((t, cv2.imdecode(np.frombuffer(base64.b64decode(
-                r[k]["mask"]), np.uint8), 0) > 127) for t, k in (("Before 139 MB", "before"), ("After 33 MB", "after"),
-                                                                  ("Too far 25 MB", "far")))):
+        for k, title, m in (("", "Correct outline", gt), *((k, t, cv2.imdecode(np.frombuffer(base64.b64decode(
+                r[k]["mask"]), np.uint8), 0) > 127) for k, t in titles)):
             t = image.copy()
             edges = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0]
             cv2.drawContours(t, edges, -1, (255, 120, 60), max(2, t.shape[0] // 150))
             t = cv2.resize(t, (400, 400 * t.shape[0] // t.shape[1]))
-            k = dict(Before="before", After="after", Too="far").get(title.split()[0])
             text = title + (f"  Dice {r[k]['dice']:.3f}" if k else "")
             bar = np.full((36, 400, 3), (11, 60, 73), np.uint8)
             cv2.putText(bar, text, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
             tiles.append(np.vstack([bar, t]))
         path = out / f"{i + 1}_{g['label'].lower().replace(' ', '_')}.png"
         cv2.imwrite(str(path), cv2.cvtColor(np.hstack(tiles), cv2.COLOR_RGB2BGR))
-        print(path.relative_to(ROOT), {k: r[k]["dice"] for k in FILES}, "tested:", g["before"], g["after"])
+        print(path.relative_to(ROOT), {k: r[k]["dice"] for k, _ in titles}, "reported:", g["before"], g["after"],
+              reported.get(g["name"]))
 
 
 def main():
