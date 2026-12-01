@@ -20,10 +20,11 @@ def pick_device(name="auto"):
     return name
 
 
-def load_predictor(device="auto"):
-    if not CHECKPOINT.exists():
-        raise SystemExit(f"Missing checkpoint: {CHECKPOINT} (see README.md)")
-    model = create_efficientvit_sam_model("efficientvit-sam-l0", True, str(CHECKPOINT))
+def load_predictor(device="auto", name="l0"):
+    ckpt = CHECKPOINT.with_name(f"efficientvit_sam_{name}.pt")
+    if not ckpt.exists():
+        raise SystemExit(f"Missing checkpoint: {ckpt} (see README.md)")
+    model = create_efficientvit_sam_model(f"efficientvit-sam-{name}", True, str(ckpt))
     return EfficientViTSamPredictor(model.to(pick_device(device)).eval())
 
 
