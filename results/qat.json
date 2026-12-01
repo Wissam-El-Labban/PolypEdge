@@ -1,0 +1,152 @@
+{
+ "setup": {
+  "train": 417,
+  "val": 50,
+  "test": 467,
+  "epochs_run": 8,
+  "best_epoch": 8,
+  "lr": 5e-05,
+  "batch": 4,
+  "file_mb": 25.14,
+  "plan_layers": 118,
+  "minutes": 14.7
+ },
+ "log": [
+  {
+   "epoch": 0,
+   "val_loss": 2.59065
+  },
+  {
+   "epoch": 1,
+   "feat_loss": 0.6377,
+   "mask_loss": 0.30828,
+   "val_loss": 0.78472,
+   "skipped_batches": 0,
+   "minutes": 2.6
+  },
+  {
+   "epoch": 2,
+   "feat_loss": 0.47277,
+   "mask_loss": 0.30149,
+   "val_loss": 0.73695,
+   "skipped_batches": 0,
+   "minutes": 4.5
+  },
+  {
+   "epoch": 3,
+   "feat_loss": 0.45151,
+   "mask_loss": 0.29575,
+   "val_loss": 0.7471,
+   "skipped_batches": 0,
+   "minutes": 6.4
+  },
+  {
+   "epoch": 4,
+   "feat_loss": 0.4317,
+   "mask_loss": 0.29756,
+   "val_loss": 0.70988,
+   "skipped_batches": 0,
+   "minutes": 7.7
+  },
+  {
+   "epoch": 5,
+   "feat_loss": 0.41861,
+   "mask_loss": 0.28524,
+   "val_loss": 0.70502,
+   "skipped_batches": 0,
+   "minutes": 9.1
+  },
+  {
+   "epoch": 6,
+   "feat_loss": 0.3773,
+   "mask_loss": 0.27841,
+   "val_loss": 0.64165,
+   "skipped_batches": 0,
+   "minutes": 10.4
+  },
+  {
+   "epoch": 7,
+   "feat_loss": 0.34053,
+   "mask_loss": 0.26998,
+   "val_loss": 0.61137,
+   "skipped_batches": 0,
+   "minutes": 11.8
+  },
+  {
+   "epoch": 8,
+   "feat_loss": 0.32754,
+   "mask_loss": 0.26673,
+   "val_loss": 0.60808,
+   "skipped_batches": 0,
+   "minutes": 13.1
+  }
+ ],
+ "results": [
+  {
+   "config": "FP32",
+   "n": 467,
+   "box_dice": 0.942,
+   "box_vs_fp32_ci": [
+    0.0,
+    0.0
+   ],
+   "box_vs_ptq_ci": [
+    0.139,
+    0.153
+   ],
+   "point_dice": 0.604,
+   "point_vs_fp32_ci": [
+    0.0,
+    0.0
+   ],
+   "point_vs_ptq_ci": [
+    0.182,
+    0.263
+   ]
+  },
+  {
+   "config": "PTQ Mixed 25MB",
+   "n": 467,
+   "box_dice": 0.796,
+   "box_vs_fp32_ci": [
+    -0.153,
+    -0.139
+   ],
+   "box_vs_ptq_ci": [
+    0.0,
+    0.0
+   ],
+   "point_dice": 0.381,
+   "point_vs_fp32_ci": [
+    -0.263,
+    -0.182
+   ],
+   "point_vs_ptq_ci": [
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "config": "QAT Mixed 25MB",
+   "n": 467,
+   "box_dice": 0.856,
+   "box_vs_fp32_ci": [
+    -0.093,
+    -0.079
+   ],
+   "box_vs_ptq_ci": [
+    0.056,
+    0.064
+   ],
+   "point_dice": 0.589,
+   "point_vs_fp32_ci": [
+    -0.051,
+    0.023
+   ],
+   "point_vs_ptq_ci": [
+    0.187,
+    0.228
+   ]
+  }
+ ]
+}

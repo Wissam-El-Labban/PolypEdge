@@ -1,0 +1,15 @@
+plan 118 layers; train 417 / val 50 / test 467; data 17s
+{'epoch': 0, 'val_loss': 2.59065}
+{'epoch': 1, 'feat_loss': 0.6377, 'mask_loss': 0.30828, 'val_loss': 0.78472, 'skipped_batches': 0, 'minutes': 2.6}
+{'epoch': 2, 'feat_loss': 0.47277, 'mask_loss': 0.30149, 'val_loss': 0.73695, 'skipped_batches': 0, 'minutes': 4.5}
+{'epoch': 3, 'feat_loss': 0.45151, 'mask_loss': 0.29575, 'val_loss': 0.7471, 'skipped_batches': 0, 'minutes': 6.4}
+{'epoch': 4, 'feat_loss': 0.4317, 'mask_loss': 0.29756, 'val_loss': 0.70988, 'skipped_batches': 0, 'minutes': 7.7}
+{'epoch': 5, 'feat_loss': 0.41861, 'mask_loss': 0.28524, 'val_loss': 0.70502, 'skipped_batches': 0, 'minutes': 9.1}
+{'epoch': 6, 'feat_loss': 0.3773, 'mask_loss': 0.27841, 'val_loss': 0.64165, 'skipped_batches': 0, 'minutes': 10.4}
+{'epoch': 7, 'feat_loss': 0.34053, 'mask_loss': 0.26998, 'val_loss': 0.61137, 'skipped_batches': 0, 'minutes': 11.8}
+{'epoch': 8, 'feat_loss': 0.32754, 'mask_loss': 0.26673, 'val_loss': 0.60808, 'skipped_batches': 0, 'minutes': 13.1}
+wrote qat25.pedge: 25.14 MB, best epoch 8, max weight diff 0
+FP32 {'box': 0.942, 'point': 0.604}
+PTQ Mixed 25MB {'box': 0.796, 'point': 0.381}
+QAT Mixed 25MB {'box': 0.856, 'point': 0.589}
+done 883s
